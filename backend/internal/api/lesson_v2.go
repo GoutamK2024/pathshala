@@ -1,0 +1,282 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"pathshala/backend/internal/lessonv2"
+	"pathshala/backend/internal/teaching"
+)
+
+var (
+	ErrInvalidLessonV2 = errors.New("invalid lesson specification v2")
+
+	v2RuleNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+	documentedV2MasteryRules = map[lessonv2.MasteryRule]lessonv2.EvidenceRequirement{
+		lessonv2.MasteryRuleEqualitySameValue:    lessonv2.EvidenceSameValueExplanation,
+		lessonv2.MasteryRuleSameOperationBalance: lessonv2.EvidenceSameOperationExplanation,
+		lessonv2.MasteryRuleNumericSolution:      lessonv2.EvidenceNumericSolution,
+		lessonv2.MasteryRuleSubstitutionCheck:    lessonv2.EvidenceSubstitutionVerification,
+	}
+
+	supportedV2Decisions = []lessonv2.Decision{
+		lessonv2.DecisionClarify,
+		lessonv2.DecisionRemediate,
+		lessonv2.DecisionAskFollowUp,
+		lessonv2.DecisionProceed,
+	}
+)
+
+func resolveV2Fixture(contractsDir, fixture string) (string, error) {
+	examplesDir := filepath.Join(contractsDir, "examples")
+	if fixture == "" || !strings.HasSuffix(fixture, ".json") || fixture != filepath.Base(fixture) || filepath.Clean(fixture) != fixture || strings.ContainsAny(fixture, `/\`) {
+		return "", fmt.Errorf("unsafe fixture reference %q", fixture)
+	}
+	path := filepath.Join(examplesDir, fixture)
+	rel, err := filepath.Rel(examplesDir, path)
+	if err != nil || rel != fixture {
+		return "", fmt.Errorf("fixture reference %q escapes examples directory", fixture)
+	}
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("fixture %s does not exist: %w", fixture, err)
+	}
+	return path, nil
+}
+
+func validateV2ActionFixture(contractsDir string, schemas *SchemaValidator, fixture, actionID string, sequence int) (teaching.TeachingAction, error) {
+	path, err := resolveV2Fixture(contractsDir, fixture)
+	if err != nil {
+		return teaching.TeachingAction{}, err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return teaching.TeachingAction{}, fmt.Errorf("read fixture %s: %w", fixture, err)
+	}
+	if err := schemas.ValidateTeachingAction(raw); err != nil {
+		return teaching.TeachingAction{}, fmt.Errorf("invalid teaching action fixture %s: %w", fixture, err)
+	}
+	action, err := teaching.ParseAction(raw)
+	if err != nil {
+		return teaching.TeachingAction{}, fmt.Errorf("parse teaching action fixture %s: %w", fixture, err)
+	}
+	if action.ActionID != actionID {
+		return teaching.TeachingAction{}, fmt.Errorf("fixture %s has action_id %q, want %q", fixture, action.ActionID, actionID)
+	}
+	if action.Sequence != sequence {
+		return teaching.TeachingAction{}, fmt.Errorf("fixture %s has sequence %d, want %d", fixture, action.Sequence, sequence)
+	}
+	return action, nil
+}
+
+func validateV2Mastery(mastery lessonv2.Mastery) error {
+	if mastery.Rule == "" {
+		return fmt.Errorf("mastery rule is required")
+	}
+	if !v2RuleNamePattern.MatchString(string(mastery.Rule)) {
+		return fmt.Errorf("mastery rule %q has an invalid name", mastery.Rule)
+	}
+	expectedEvidence, documented := documentedV2MasteryRules[mastery.Rule]
+	if !documented {
+		return fmt.Errorf("mastery rule %q is not documented", mastery.Rule)
+	}
+	if mastery.EvidenceRequirement == "" {
+		return fmt.Errorf("evidence requirement is required")
+	}
+	if !v2RuleNamePattern.MatchString(string(mastery.EvidenceRequirement)) {
+		return fmt.Errorf("evidence requirement %q has an invalid name", mastery.EvidenceRequirement)
+	}
+	if mastery.EvidenceRequirement != expectedEvidence {
+		return fmt.Errorf("rule %q requires evidence %q, got %q", mastery.Rule, expectedEvidence, mastery.EvidenceRequirement)
+	}
+	return nil
+}
+
+func v2IsSupportedDecision(decision lessonv2.Decision) bool {
+	for _, supported := range supportedV2Decisions {
+		if decision == supported {
+			return true
+		}
+	}
+	return false
+}
+
+func LoadLessonV2(cfg lessonv2.Config, schemas *SchemaValidator) (*lessonv2.LoadedLesson, error) {
+	if schemas == nil {
+		return nil, fmt.Errorf("%w: schema validator is required", ErrInvalidLessonV2)
+	}
+	lessonPath, err := resolveV2Fixture(cfg.ContractsDir, cfg.LessonFixture)
+	if err != nil {
+		return nil, fmt.Errorf("%w: lesson fixture: %v", ErrInvalidLessonV2, err)
+	}
+	actionSetPath, err := resolveV2Fixture(cfg.ContractsDir, cfg.ActionSetFixture)
+	if err != nil {
+		return nil, fmt.Errorf("%w: action set fixture: %v", ErrInvalidLessonV2, err)
+	}
+
+	lessonRaw, err := os.ReadFile(lessonPath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: read lesson fixture %s: %v", ErrInvalidLessonV2, cfg.LessonFixture, err)
+	}
+	if err := schemas.ValidateLessonSpecV2(lessonRaw); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidLessonV2, err)
+	}
+	var lesson lessonv2.LessonSpec
+	if err := json.Unmarshal(lessonRaw, &lesson); err != nil {
+		return nil, fmt.Errorf("%w: unmarshal lesson: %v", ErrInvalidLessonV2, err)
+	}
+	if lesson.SchemaVersion != lessonv2.LessonSchemaVersion {
+		return nil, fmt.Errorf("%w: unsupported lesson schema_version %q", ErrInvalidLessonV2, lesson.SchemaVersion)
+	}
+	if lesson.ActionSet.Fixture != cfg.ActionSetFixture {
+		return nil, fmt.Errorf("%w: configured action set fixture %q does not match lesson reference %q", ErrInvalidLessonV2, cfg.ActionSetFixture, lesson.ActionSet.Fixture)
+	}
+
+	actionSetRaw, err := os.ReadFile(actionSetPath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: read action set fixture %s: %v", ErrInvalidLessonV2, cfg.ActionSetFixture, err)
+	}
+	if err := schemas.ValidateActionSet(actionSetRaw); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidLessonV2, err)
+	}
+	var actionSet lessonv2.ActionSet
+	if err := json.Unmarshal(actionSetRaw, &actionSet); err != nil {
+		return nil, fmt.Errorf("%w: unmarshal action set: %v", ErrInvalidLessonV2, err)
+	}
+	if actionSet.SchemaVersion != lessonv2.ActionSetSchemaVersion {
+		return nil, fmt.Errorf("%w: unsupported action set schema_version %q", ErrInvalidLessonV2, actionSet.SchemaVersion)
+	}
+	if lesson.ActionSet.ID == "" {
+		return nil, fmt.Errorf("%w: lesson action_set.id is required", ErrInvalidLessonV2)
+	}
+	if lesson.ActionSet.Version < 1 {
+		return nil, fmt.Errorf("%w: lesson action_set.version must be at least 1", ErrInvalidLessonV2)
+	}
+	if lesson.ActionSet.ID != actionSet.ActionSetID {
+		return nil, fmt.Errorf("%w: action set id mismatch: lesson %q, action set %q", ErrInvalidLessonV2, lesson.ActionSet.ID, actionSet.ActionSetID)
+	}
+	if lesson.ActionSet.Version != actionSet.Version {
+		return nil, fmt.Errorf("%w: action set version mismatch: lesson %d, action set %d", ErrInvalidLessonV2, lesson.ActionSet.Version, actionSet.Version)
+	}
+
+	return validateV2LoadedLesson(cfg.ContractsDir, schemas, lesson, actionSet)
+}
+
+func validateV2LoadedLesson(contractsDir string, schemas *SchemaValidator, lesson lessonv2.LessonSpec, actionSet lessonv2.ActionSet) (*lessonv2.LoadedLesson, error) {
+	objectiveIDs := make(map[lessonv2.ObjectiveID]struct{}, len(lesson.LearningObjectives))
+	for _, objective := range lesson.LearningObjectives {
+		if objective.ID == "" {
+			return nil, fmt.Errorf("%w: objective id is required", ErrInvalidLessonV2)
+		}
+		if _, ok := objectiveIDs[lessonv2.ObjectiveID(objective.ID)]; ok {
+			return nil, fmt.Errorf("%w: duplicate objective id %q", ErrInvalidLessonV2, objective.ID)
+		}
+		objectiveIDs[lessonv2.ObjectiveID(objective.ID)] = struct{}{}
+		if err := validateV2Mastery(objective.Mastery); err != nil {
+			return nil, fmt.Errorf("%w: objective %q: %v", ErrInvalidLessonV2, objective.ID, err)
+		}
+	}
+
+	restricted := make(map[lessonv2.PresentationMethod]struct{}, len(lesson.PresentationPreferences.Restricted))
+	for _, method := range lesson.PresentationPreferences.Restricted {
+		restricted[method] = struct{}{}
+	}
+	for _, method := range lesson.PresentationPreferences.Required {
+		if _, ok := restricted[method]; ok {
+			return nil, fmt.Errorf("%w: presentation method %q is both required and restricted", ErrInvalidLessonV2, method)
+		}
+	}
+
+	seenActionIDs := make(map[string]struct{}, len(actionSet.NormalActions)+len(actionSet.AdaptiveActions))
+	normalSequences := make(map[int]struct{}, len(actionSet.NormalActions))
+	normalActions := make([]teaching.TeachingAction, 0, len(actionSet.NormalActions))
+	adaptiveActions := make(map[lessonv2.Decision]teaching.TeachingAction, len(actionSet.AdaptiveActions))
+	actionsByID := make(map[string]teaching.TeachingAction, len(actionSet.NormalActions)+len(actionSet.AdaptiveActions))
+	decisions := make(map[lessonv2.Decision][]string, len(supportedV2Decisions))
+
+	previousSequence := 0
+	for _, action := range actionSet.NormalActions {
+		if action.ActionID == "" {
+			return nil, fmt.Errorf("%w: action id is required", ErrInvalidLessonV2)
+		}
+		if _, ok := seenActionIDs[action.ActionID]; ok {
+			return nil, fmt.Errorf("%w: duplicate action id %q", ErrInvalidLessonV2, action.ActionID)
+		}
+		seenActionIDs[action.ActionID] = struct{}{}
+		if action.Role == lessonv2.ActionRoleAdaptiveAlternative {
+			return nil, fmt.Errorf("%w: normal action %q has role %q", ErrInvalidLessonV2, action.ActionID, action.Role)
+		}
+		if len(action.Objectives) == 0 {
+			return nil, fmt.Errorf("%w: normal action %q has no objectives", ErrInvalidLessonV2, action.ActionID)
+		}
+		if _, ok := normalSequences[action.Sequence]; ok {
+			return nil, fmt.Errorf("%w: duplicate normal action sequence %d", ErrInvalidLessonV2, action.Sequence)
+		}
+		if previousSequence != 0 && action.Sequence <= previousSequence {
+			return nil, fmt.Errorf("%w: normal action sequence %d is not after %d", ErrInvalidLessonV2, action.Sequence, previousSequence)
+		}
+		previousSequence = action.Sequence
+		normalSequences[action.Sequence] = struct{}{}
+		for _, objectiveID := range action.Objectives {
+			if _, ok := objectiveIDs[objectiveID]; !ok {
+				return nil, fmt.Errorf("%w: action %q references unknown objective %q", ErrInvalidLessonV2, action.ActionID, objectiveID)
+			}
+		}
+		parsed, err := validateV2ActionFixture(contractsDir, schemas, action.Fixture, action.ActionID, action.Sequence)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidLessonV2, err)
+		}
+		normalActions = append(normalActions, parsed)
+		actionsByID[action.ActionID] = parsed
+	}
+
+	for _, action := range actionSet.AdaptiveActions {
+		if action.ActionID == "" {
+			return nil, fmt.Errorf("%w: action id is required", ErrInvalidLessonV2)
+		}
+		if _, ok := seenActionIDs[action.ActionID]; ok {
+			return nil, fmt.Errorf("%w: duplicate action id %q", ErrInvalidLessonV2, action.ActionID)
+		}
+		seenActionIDs[action.ActionID] = struct{}{}
+		if action.Role != lessonv2.ActionRoleAdaptiveAlternative {
+			return nil, fmt.Errorf("%w: adaptive action %q has role %q", ErrInvalidLessonV2, action.ActionID, action.Role)
+		}
+		for _, objectiveID := range action.Objectives {
+			if _, ok := objectiveIDs[objectiveID]; !ok {
+				return nil, fmt.Errorf("%w: action %q references unknown objective %q", ErrInvalidLessonV2, action.ActionID, objectiveID)
+			}
+		}
+		if _, ok := normalSequences[action.Sequence]; ok {
+			return nil, fmt.Errorf("%w: adaptive action %q uses normal sequence %d", ErrInvalidLessonV2, action.ActionID, action.Sequence)
+		}
+		if !v2IsSupportedDecision(action.Decision) {
+			return nil, fmt.Errorf("%w: adaptive action %q has unsupported decision %q", ErrInvalidLessonV2, action.ActionID, action.Decision)
+		}
+		parsed, err := validateV2ActionFixture(contractsDir, schemas, action.Fixture, action.ActionID, action.Sequence)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidLessonV2, err)
+		}
+		adaptiveActions[action.Decision] = parsed
+		actionsByID[action.ActionID] = parsed
+		decisions[action.Decision] = append(decisions[action.Decision], action.ActionID)
+	}
+	for _, decision := range supportedV2Decisions {
+		actions := decisions[decision]
+		if len(actions) != 1 {
+			return nil, fmt.Errorf("%w: decision %q maps to %d actions, want 1", ErrInvalidLessonV2, decision, len(actions))
+		}
+	}
+
+	return &lessonv2.LoadedLesson{
+		Lesson:          lesson,
+		ActionSet:       actionSet,
+		NormalActions:   normalActions,
+		AdaptiveActions: adaptiveActions,
+		ActionsByID:     actionsByID,
+	}, nil
+}

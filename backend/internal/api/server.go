@@ -13,7 +13,9 @@ import (
 	"pathshala/backend/internal/adaptation"
 	"pathshala/backend/internal/equation"
 	"pathshala/backend/internal/evaluation"
+	"pathshala/backend/internal/lessonv2"
 	"pathshala/backend/internal/progress"
+	"pathshala/backend/internal/resolution"
 	"pathshala/backend/internal/teaching"
 	"pathshala/backend/internal/whiteboard"
 )
@@ -36,18 +38,32 @@ const (
 	adaptiveSuffix   = "/adaptive"
 )
 
+type ServerConfig struct {
+	ContractsDir       string
+	LessonV2Fixture    string
+	ActionSetV2Fixture string
+}
+
 type Server struct {
-	schemas            *SchemaValidator
-	processor          *teaching.Processor
-	engine             *whiteboard.Engine
-	evaluator          evaluation.Evaluator
-	selector           *adaptation.Selector
-	progress           *progress.Tracker
-	lesson             teaching.LessonSpec
-	initialState       whiteboard.State
-	demoAction         json.RawMessage
-	lessonActions      map[int]json.RawMessage
-	lessonActionValues map[int]teaching.TeachingAction
+	schemas       *SchemaValidator
+	processor     *teaching.Processor
+	engine        *whiteboard.Engine
+	evaluator     evaluation.Evaluator
+	selector      *adaptation.Selector
+	progress      *progress.Tracker
+	lesson        teaching.LessonSpec
+	lessonV2      *lessonv2.LoadedLesson
+	normalActions *resolution.NormalResolver
+	initialState  whiteboard.State
+	demoAction    json.RawMessage
+}
+
+func DefaultServerConfig(contractsDir string) ServerConfig {
+	return ServerConfig{
+		ContractsDir:       contractsDir,
+		LessonV2Fixture:    lessonv2.LessonFixture,
+		ActionSetV2Fixture: lessonv2.ActionSetFixture,
+	}
 }
 
 type actionResponse struct {
@@ -94,21 +110,26 @@ type solutionResponse struct {
 	Message  string `json:"message"`
 }
 
-func NewServer(contractsDir string) (*Server, error) {
-	schemas, err := LoadSchemas(contractsDir)
-	if err != nil {
-		return nil, err
+func NewServer(cfg ServerConfig) (*Server, error) {
+	lessonFixture := cfg.LessonV2Fixture
+	if lessonFixture == "" {
+		lessonFixture = lessonv2.LessonFixture
 	}
-	selector, err := adaptation.NewSelector(contractsDir, schemas)
+	actionSetFixture := cfg.ActionSetV2Fixture
+	if actionSetFixture == "" {
+		actionSetFixture = lessonv2.ActionSetFixture
+	}
+
+	schemas, err := LoadSchemas(cfg.ContractsDir)
 	if err != nil {
 		return nil, err
 	}
 
-	lesson, err := teaching.LoadLesson(contractsDir)
+	lesson, err := teaching.LoadLesson(cfg.ContractsDir)
 	if err != nil {
 		return nil, err
 	}
-	lessonRaw, err := os.ReadFile(filepath.Join(contractsDir, "examples", teaching.LessonFixture))
+	lessonRaw, err := os.ReadFile(filepath.Join(cfg.ContractsDir, "examples", teaching.LessonFixture))
 	if err != nil {
 		return nil, fmt.Errorf("read lesson fixture: %w", err)
 	}
@@ -128,39 +149,23 @@ func NewServer(contractsDir string) (*Server, error) {
 		return nil, err
 	}
 
-	demoAction, err := os.ReadFile(filepath.Join(contractsDir, "examples", teaching.DemoActionFixture))
+	lessonV2, err := LoadLessonV2(lessonv2.Config{
+		ContractsDir:     cfg.ContractsDir,
+		LessonFixture:    lessonFixture,
+		ActionSetFixture: actionSetFixture,
+	}, schemas)
 	if err != nil {
-		return nil, fmt.Errorf("read demo action fixture: %w", err)
-	}
-	if err := schemas.ValidateTeachingAction(demoAction); err != nil {
 		return nil, err
 	}
-
-	lessonActions := make(map[int]json.RawMessage, len(lesson.TeachingActions))
-	lessonActionValues := make(map[int]teaching.TeachingAction, len(lesson.TeachingActions))
-	actionIDs := append([]string{}, selector.ActionIDs()...)
-	for _, reference := range lesson.TeachingActions {
-		if strings.ContainsAny(reference.Fixture, `/\`) {
-			return nil, fmt.Errorf("invalid teaching action fixture %q", reference.Fixture)
-		}
-		raw, err := os.ReadFile(filepath.Join(contractsDir, "examples", reference.Fixture))
-		if err != nil {
-			return nil, fmt.Errorf("read lesson action fixture %s: %w", reference.Fixture, err)
-		}
-		if err := schemas.ValidateTeachingAction(raw); err != nil {
-			return nil, err
-		}
-		action, err := teaching.ParseAction(raw)
-		if err != nil {
-			return nil, err
-		}
-		if _, ok := lessonActions[action.Sequence]; ok {
-			return nil, fmt.Errorf("duplicate lesson action sequence %d", action.Sequence)
-		}
-		lessonActions[action.Sequence] = append(json.RawMessage(nil), raw...)
-		lessonActionValues[action.Sequence] = action
-		actionIDs = append(actionIDs, action.ActionID)
+	normalActions, err := resolution.NewNormalResolver(lessonV2.NormalActions)
+	if err != nil {
+		return nil, err
 	}
+	selector, err := adaptation.NewSelector(lessonV2.AdaptiveActions)
+	if err != nil {
+		return nil, err
+	}
+	actionIDs := append(normalActions.ActionIDs(), selector.ActionIDs()...)
 	if err := progress.ValidateMappings(lesson, actionIDs); err != nil {
 		return nil, err
 	}
@@ -168,19 +173,27 @@ func NewServer(contractsDir string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	firstNormalAction, err := normalActions.First()
+	if err != nil {
+		return nil, err
+	}
+	demoAction, err := json.Marshal(firstNormalAction)
+	if err != nil {
+		return nil, fmt.Errorf("marshal demo action: %w", err)
+	}
 
 	return &Server{
-		schemas:            schemas,
-		processor:          processor,
-		engine:             engine,
-		evaluator:          evaluation.DeterministicBalanceEvaluator{},
-		selector:           selector,
-		progress:           tracker,
-		lesson:             lesson,
-		initialState:       initialState,
-		demoAction:         demoAction,
-		lessonActions:      lessonActions,
-		lessonActionValues: lessonActionValues,
+		schemas:       schemas,
+		processor:     processor,
+		engine:        engine,
+		evaluator:     evaluation.DeterministicBalanceEvaluator{},
+		selector:      selector,
+		progress:      tracker,
+		lesson:        lesson,
+		lessonV2:      lessonV2,
+		normalActions: normalActions,
+		initialState:  initialState,
+		demoAction:    demoAction,
 	}, nil
 }
 
@@ -267,7 +280,15 @@ func (s *Server) applyAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.processor.HasAppliedAction(action.ActionID) {
 		sequence := s.processor.Sequence() + 1
-		expected, ok := s.lessonActionValues[sequence]
+		expected, ok, err := s.normalActions.Next(sequence)
+		if err != nil {
+			if errors.Is(err, resolution.ErrActionNotFound) {
+				writeError(w, http.StatusConflict, fmt.Errorf("adaptive action is required at sequence %d", sequence))
+				return
+			}
+			writeError(w, statusForError(err), err)
+			return
+		}
 		if !ok {
 			writeError(w, http.StatusConflict, fmt.Errorf("adaptive action is required at sequence %d", sequence))
 			return
@@ -293,14 +314,20 @@ func (s *Server) nextAction(w http.ResponseWriter) {
 		return
 	}
 	sequence := s.processor.Sequence() + 1
-	raw, ok := s.lessonActions[sequence]
+	action, ok, err := s.normalActions.Next(sequence)
+	if err != nil {
+		if errors.Is(err, resolution.ErrActionNotFound) {
+			writeError(w, http.StatusNotFound, fmt.Errorf("no authored action for sequence %d", sequence))
+			return
+		}
+		writeError(w, statusForError(err), err)
+		return
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, fmt.Errorf("no authored action for sequence %d", sequence))
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
+	writeJSON(w, http.StatusOK, action)
 }
 
 func (s *Server) submitEvent(w http.ResponseWriter, r *http.Request) {
@@ -499,7 +526,8 @@ func statusForError(err error) int {
 		errors.Is(err, equation.ErrNoUniqueSolution):
 		return http.StatusUnprocessableEntity
 	case errors.Is(err, adaptation.ErrUnknownDecision),
-		errors.Is(err, adaptation.ErrInvalidSelector):
+		errors.Is(err, adaptation.ErrInvalidSelector),
+		errors.Is(err, resolution.ErrInvalidResolver):
 		return http.StatusInternalServerError
 	default:
 		return http.StatusInternalServerError

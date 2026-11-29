@@ -32,7 +32,7 @@ func TestLoadLessonFixture(t *testing.T) {
 }
 
 func TestParseActionFixture(t *testing.T) {
-	action, err := LoadAction(contractsDir, DemoActionFixture)
+	action, err := LoadAction(contractsDir, "step-1.json")
 	if err != nil {
 		t.Fatalf("LoadAction: %v", err)
 	}
@@ -51,7 +51,7 @@ func TestParseActionFixture(t *testing.T) {
 }
 
 func TestParseActionRejectsInvalidData(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join(contractsDir, "examples", DemoActionFixture))
+	raw, err := os.ReadFile(filepath.Join(contractsDir, "examples", "step-1.json"))
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}

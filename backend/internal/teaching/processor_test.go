@@ -31,7 +31,7 @@ func newTestProcessor(t *testing.T) *Processor {
 
 func demoAction(t *testing.T) TeachingAction {
 	t.Helper()
-	action, err := LoadAction(contractsDir, DemoActionFixture)
+	action, err := LoadAction(contractsDir, "step-1.json")
 	if err != nil {
 		t.Fatalf("LoadAction: %v", err)
 	}

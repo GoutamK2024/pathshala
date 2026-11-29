@@ -15,6 +15,8 @@ var ErrSchemaValidation = errors.New("schema validation failed")
 
 const (
 	lessonSpecSchemaFile      = "lesson-spec.schema.json"
+	lessonSpecV2SchemaFile    = "lesson-spec-v2.schema.json"
+	actionSetSchemaFileV2     = "action-set.schema.json"
 	teachingActionSchemaFile  = "teaching-action.schema.json"
 	whiteboardStateSchemaFile = "whiteboard-state.schema.json"
 	runtimeEventSchemaFile    = "runtime-event.schema.json"
@@ -22,13 +24,22 @@ const (
 
 type SchemaValidator struct {
 	lessonSpec      *jsonschema.Schema
+	lessonSpecV2    *jsonschema.Schema
+	actionSet       *jsonschema.Schema
 	teachingAction  *jsonschema.Schema
 	whiteboardState *jsonschema.Schema
 	runtimeEvent    *jsonschema.Schema
 }
 
 func LoadSchemas(dir string) (*SchemaValidator, error) {
-	names := []string{lessonSpecSchemaFile, teachingActionSchemaFile, whiteboardStateSchemaFile, runtimeEventSchemaFile}
+	names := []string{
+		lessonSpecSchemaFile,
+		lessonSpecV2SchemaFile,
+		actionSetSchemaFileV2,
+		teachingActionSchemaFile,
+		whiteboardStateSchemaFile,
+		runtimeEventSchemaFile,
+	}
 	compiler := jsonschema.NewCompiler()
 
 	for _, name := range names {
@@ -52,6 +63,8 @@ func LoadSchemas(dir string) (*SchemaValidator, error) {
 
 	return &SchemaValidator{
 		lessonSpec:      compiled[lessonSpecSchemaFile],
+		lessonSpecV2:    compiled[lessonSpecV2SchemaFile],
+		actionSet:       compiled[actionSetSchemaFileV2],
 		teachingAction:  compiled[teachingActionSchemaFile],
 		whiteboardState: compiled[whiteboardStateSchemaFile],
 		runtimeEvent:    compiled[runtimeEventSchemaFile],
@@ -60,6 +73,14 @@ func LoadSchemas(dir string) (*SchemaValidator, error) {
 
 func (v *SchemaValidator) ValidateLessonSpec(raw []byte) error {
 	return validate(v.lessonSpec, "lesson spec", raw)
+}
+
+func (v *SchemaValidator) ValidateLessonSpecV2(raw []byte) error {
+	return validate(v.lessonSpecV2, "lesson spec v2", raw)
+}
+
+func (v *SchemaValidator) ValidateActionSet(raw []byte) error {
+	return validate(v.actionSet, "action set", raw)
 }
 
 func (v *SchemaValidator) ValidateTeachingAction(raw []byte) error {

@@ -12,7 +12,6 @@ import (
 const (
 	LessonSchemaVersion = "1.1"
 	LessonFixture       = "lesson-linear-equations.json"
-	DemoActionFixture   = "step-1.json"
 )
 
 type Constraints struct {

@@ -3,19 +3,11 @@ package adaptation
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 
 	"pathshala/backend/internal/evaluation"
+	"pathshala/backend/internal/lessonv2"
 	"pathshala/backend/internal/teaching"
-)
-
-const (
-	ClarifyFixture     = "adaptive-clarify.json"
-	RemediateFixture   = "adaptive-remediate.json"
-	AskFollowUpFixture = "adaptive-ask-follow-up.json"
-	ProceedFixture     = "adaptive-proceed.json"
 )
 
 var (
@@ -23,45 +15,34 @@ var (
 	ErrUnknownDecision = errors.New("unknown teaching decision")
 )
 
-type ActionValidator interface {
-	ValidateTeachingAction(raw []byte) error
+var supportedSelectorDecisions = []lessonv2.Decision{
+	lessonv2.DecisionClarify,
+	lessonv2.DecisionRemediate,
+	lessonv2.DecisionAskFollowUp,
+	lessonv2.DecisionProceed,
 }
 
 type Selector struct {
 	actions map[evaluation.Decision]teaching.TeachingAction
 }
 
-func NewSelector(contractsDir string, validator ActionValidator) (*Selector, error) {
-	if validator == nil {
-		return nil, fmt.Errorf("%w: action validator is required", ErrInvalidSelector)
+func NewSelector(actions map[lessonv2.Decision]teaching.TeachingAction) (*Selector, error) {
+	if len(actions) != len(supportedSelectorDecisions) {
+		return nil, fmt.Errorf("%w: expected %d decision mappings, got %d", ErrInvalidSelector, len(supportedSelectorDecisions), len(actions))
 	}
 
-	specs := []struct {
-		decision evaluation.Decision
-		fixture  string
-	}{
-		{evaluation.DecisionClarify, ClarifyFixture},
-		{evaluation.DecisionRemediate, RemediateFixture},
-		{evaluation.DecisionAskFollowUp, AskFollowUpFixture},
-		{evaluation.DecisionProceed, ProceedFixture},
+	mapped := make(map[evaluation.Decision]teaching.TeachingAction, len(supportedSelectorDecisions))
+	for _, decision := range supportedSelectorDecisions {
+		action, ok := actions[decision]
+		if !ok {
+			return nil, fmt.Errorf("%w: missing action for %q", ErrInvalidSelector, decision)
+		}
+		if action.ActionID == "" {
+			return nil, fmt.Errorf("%w: action id is required for %q", ErrInvalidSelector, decision)
+		}
+		mapped[evaluation.Decision(decision)] = action
 	}
-
-	actions := make(map[evaluation.Decision]teaching.TeachingAction, len(specs))
-	for _, spec := range specs {
-		raw, err := os.ReadFile(filepath.Join(contractsDir, "examples", spec.fixture))
-		if err != nil {
-			return nil, fmt.Errorf("%w: read %s: %v", ErrInvalidSelector, spec.fixture, err)
-		}
-		if err := validator.ValidateTeachingAction(raw); err != nil {
-			return nil, fmt.Errorf("%w: %s: %v", ErrInvalidSelector, spec.fixture, err)
-		}
-		action, err := teaching.ParseAction(raw)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %s: %v", ErrInvalidSelector, spec.fixture, err)
-		}
-		actions[spec.decision] = action
-	}
-	return &Selector{actions: actions}, nil
+	return &Selector{actions: mapped}, nil
 }
 
 func (s Selector) Select(decision evaluation.Decision) (teaching.TeachingAction, error) {

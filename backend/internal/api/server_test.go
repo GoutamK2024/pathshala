@@ -17,7 +17,7 @@ import (
 
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
-	server, err := NewServer(contractsDir)
+	server, err := NewServer(DefaultServerConfig(contractsDir))
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestHealthLessonBoardAndDemoEndpoints(t *testing.T) {
 
 func TestApplyActionAndIdempotentReplay(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	fixture, err := os.ReadFile(filepath.Join(contractsDir, "examples", teaching.DemoActionFixture))
+	fixture, err := os.ReadFile(filepath.Join(contractsDir, "examples", "step-1.json"))
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestApplyActionAndIdempotentReplay(t *testing.T) {
 
 func TestSubmitRuntimeEventValidStudentResponse(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
 	}
 
@@ -189,7 +189,7 @@ func TestSubmitRuntimeEventValidStudentResponse(t *testing.T) {
 
 func TestSubmitRuntimeEventRejectsUnknownAction(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
 	}
 
@@ -201,7 +201,7 @@ func TestSubmitRuntimeEventRejectsUnknownAction(t *testing.T) {
 
 func TestSubmitRuntimeEventRejectsAlreadyCompletedAction(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
 	}
 	if response := eventRequest(t, handler, "event-complete", "lesson-01-step-01", teaching.EventStudentResponse, "Both sides changed equally."); response.Code != http.StatusOK {
@@ -216,7 +216,7 @@ func TestSubmitRuntimeEventRejectsAlreadyCompletedAction(t *testing.T) {
 
 func TestSubmitRuntimeEventIdempotentRetryAfterCompletion(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
 	}
 	event := func() *httptest.ResponseRecorder {
@@ -241,7 +241,7 @@ func TestSubmitRuntimeEventIdempotentRetryAfterCompletion(t *testing.T) {
 
 func TestSubmitRuntimeEventRejectsConflictingDuplicateID(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
 	}
 	if response := eventRequest(t, handler, "event-conflict", "lesson-01-step-01", teaching.EventStudentResponse, "Both sides changed equally."); response.Code != http.StatusOK {
@@ -256,7 +256,7 @@ func TestSubmitRuntimeEventRejectsConflictingDuplicateID(t *testing.T) {
 
 func TestSubmitRuntimeEventRejectsWrongEventType(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
 	}
 
@@ -268,7 +268,7 @@ func TestSubmitRuntimeEventRejectsWrongEventType(t *testing.T) {
 
 func TestActionCompletionUnlocksAdaptiveProgression(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	first := fixtureBody(t, teaching.DemoActionFixture)
+	first := fixtureBody(t, "step-1.json")
 	unauthoredNext := fixtureBody(t, "step-2.json")
 	if response := request(t, handler, http.MethodPost, pathActions, first); response.Code != http.StatusOK {
 		t.Fatalf("apply first action: %d %s", response.Code, response.Body.String())
@@ -319,7 +319,7 @@ func TestActionCompletionUnlocksAdaptiveProgression(t *testing.T) {
 
 func TestResetClearsPendingInteractionState(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
 	}
 	if response := request(t, handler, http.MethodPost, pathBoardReset, ""); response.Code != http.StatusOK {
@@ -330,14 +330,14 @@ func TestResetClearsPendingInteractionState(t *testing.T) {
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for event after reset, got %d: %s", response.Code, response.Body.String())
 	}
-	if reapplied := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); reapplied.Code != http.StatusOK {
+	if reapplied := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); reapplied.Code != http.StatusOK {
 		t.Fatalf("reapply action after reset: %d %s", reapplied.Code, reapplied.Body.String())
 	}
 }
 
 func TestSubmitRuntimeEventRejectsMalformedPayloads(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
 	}
 
@@ -358,7 +358,7 @@ func TestApplyActionRejectsInvalidPayloads(t *testing.T) {
 		t.Fatalf("expected 400 for malformed JSON, got %d", malformed.Code)
 	}
 
-	fixture, err := os.ReadFile(filepath.Join(contractsDir, "examples", teaching.DemoActionFixture))
+	fixture, err := os.ReadFile(filepath.Join(contractsDir, "examples", "step-1.json"))
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestApplyActionRejectsInvalidPayloads(t *testing.T) {
 
 func TestSolutionChecksReflectCurrentBoard(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	fixture, err := os.ReadFile(filepath.Join(contractsDir, "examples", teaching.DemoActionFixture))
+	fixture, err := os.ReadFile(filepath.Join(contractsDir, "examples", "step-1.json"))
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
@@ -421,7 +421,7 @@ func TestSolutionChecksReflectCurrentBoard(t *testing.T) {
 
 func TestResetBoardRestoresInitialState(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	fixture, err := os.ReadFile(filepath.Join(contractsDir, "examples", teaching.DemoActionFixture))
+	fixture, err := os.ReadFile(filepath.Join(contractsDir, "examples", "step-1.json"))
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
@@ -455,7 +455,7 @@ func TestEvaluateAcceptedResponse(t *testing.T) {
 	server := newTestServer(t)
 	handler := server.Handler()
 	actionID := "lesson-01-step-01"
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
 	}
 	if response := eventRequest(t, handler, "event-evaluate", actionID, teaching.EventStudentResponse, "We subtract the same amount from both sides."); response.Code != http.StatusOK {
@@ -512,7 +512,7 @@ func TestEvaluateRejectsUnknownAction(t *testing.T) {
 
 func TestEvaluateRejectsMissingResponse(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
 	}
 
@@ -529,7 +529,7 @@ func TestEvaluateIsRepeatableAndIgnoresRequestBody(t *testing.T) {
 	server := newTestServer(t)
 	handler := server.Handler()
 	actionID := "lesson-01-step-01"
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
 	}
 	if response := eventRequest(t, handler, "event-evaluate-repeat", actionID, teaching.EventStudentResponse, "Because 12 minus 5 is 7."); response.Code != http.StatusOK {
@@ -636,7 +636,7 @@ func TestAdaptivePathsForAllDecisions(t *testing.T) {
 			server := newTestServer(t)
 			handler := server.Handler()
 			initialActionID := "lesson-01-step-01"
-			if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+			if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 				t.Fatalf("apply initial action: %d %s", response.Code, response.Body.String())
 			}
 			if response := eventRequest(t, handler, "event-adaptive-"+strings.ReplaceAll(tc.name, " ", "-"), initialActionID, teaching.EventStudentResponse, tc.response); response.Code != http.StatusOK {
@@ -731,7 +731,7 @@ func TestAdaptiveRequestIsIdempotent(t *testing.T) {
 	server := newTestServer(t)
 	handler := server.Handler()
 	actionID := "lesson-01-step-01"
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply initial action: %d %s", response.Code, response.Body.String())
 	}
 	if response := eventRequest(t, handler, "event-adaptive-idempotent", actionID, teaching.EventStudentResponse, "Subtracting 5 from both sides keeps the equation balanced because both sides change by the same amount."); response.Code != http.StatusOK {
@@ -773,7 +773,7 @@ func TestRepeatedEvaluationDoesNotApplyAction(t *testing.T) {
 	server := newTestServer(t)
 	handler := server.Handler()
 	actionID := "lesson-01-step-01"
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply initial action: %d %s", response.Code, response.Body.String())
 	}
 	if response := eventRequest(t, handler, "event-evaluate-only", actionID, teaching.EventStudentResponse, "We subtract the same amount from both sides."); response.Code != http.StatusOK {
@@ -800,7 +800,7 @@ func TestRepeatedEvaluationDoesNotApplyAction(t *testing.T) {
 
 func TestAdaptiveRequestRejectsMissingResponseAndUnknownAction(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply initial action: %d %s", response.Code, response.Body.String())
 	}
 	missing := request(t, handler, http.MethodPost, adaptivePath("lesson-01-step-01"), "")
@@ -934,7 +934,7 @@ func TestCompleteLessonProgressFlow(t *testing.T) {
 
 func TestApplyActionRejectsUnexpectedAuthoredActions(t *testing.T) {
 	handler := newTestServer(t).Handler()
-	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, teaching.DemoActionFixture)); response.Code != http.StatusOK {
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
 		t.Fatalf("apply step 1: %d %s", response.Code, response.Body.String())
 	}
 	if response := eventRequest(t, handler, "event-expected-action", "lesson-01-step-01", teaching.EventStudentResponse, "Both sides have the same value, and subtracting 5 from both sides keeps them equal."); response.Code != http.StatusOK {

@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0",
+  "action_set_id": "linear-equations-core",
+  "version": 1,
+  "normal_actions": [
+    {
+      "action_id": "lesson-01-step-01",
+      "fixture": "step-1.json",
+      "sequence": 1,
+      "role": "formative_check",
+      "objectives": ["obj-equality", "obj-balance"]
+    },
+    {
+      "action_id": "lesson-01-step-03",
+      "fixture": "solve-original.json",
+      "sequence": 3,
+      "role": "formative_check",
+      "objectives": ["obj-solve"]
+    },
+    {
+      "action_id": "lesson-01-step-04",
+      "fixture": "justify-solution.json",
+      "sequence": 4,
+      "role": "summative_check",
+      "objectives": ["obj-justify"]
+    }
+  ],
+  "adaptive_actions": [
+    {
+      "action_id": "lesson-01-adaptive-clarify",
+      "fixture": "adaptive-clarify.json",
+      "sequence": 2,
+      "role": "adaptive_alternative",
+      "objectives": ["obj-balance"],
+      "decision": "clarify"
+    },
+    {
+      "action_id": "lesson-01-adaptive-remediate",
+      "fixture": "adaptive-remediate.json",
+      "sequence": 2,
+      "role": "adaptive_alternative",
+      "objectives": ["obj-balance"],
+      "decision": "remediate"
+    },
+    {
+      "action_id": "lesson-01-adaptive-ask-follow-up",
+      "fixture": "adaptive-ask-follow-up.json",
+      "sequence": 2,
+      "role": "adaptive_alternative",
+      "objectives": [],
+      "decision": "ask_follow_up"
+    },
+    {
+      "action_id": "lesson-01-adaptive-proceed",
+      "fixture": "adaptive-proceed.json",
+      "sequence": 2,
+      "role": "adaptive_alternative",
+      "objectives": ["obj-balance", "obj-solve"],
+      "decision": "proceed"
+    }
+  ]
+}

@@ -1,34 +1,53 @@
 package adaptation
 
 import (
-	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"pathshala/backend/internal/evaluation"
+	"pathshala/backend/internal/lessonv2"
 	"pathshala/backend/internal/teaching"
 )
 
 const contractsDir = "../../../contracts"
 
-type recordingValidator struct {
-	calls int
+func adaptiveActionsForTest(t *testing.T) map[lessonv2.Decision]teaching.TeachingAction {
+	t.Helper()
+	specs := []struct {
+		decision lessonv2.Decision
+		fixture  string
+		actionID string
+	}{
+		{lessonv2.DecisionClarify, "adaptive-clarify.json", "lesson-01-adaptive-clarify"},
+		{lessonv2.DecisionRemediate, "adaptive-remediate.json", "lesson-01-adaptive-remediate"},
+		{lessonv2.DecisionAskFollowUp, "adaptive-ask-follow-up.json", "lesson-01-adaptive-ask-follow-up"},
+		{lessonv2.DecisionProceed, "adaptive-proceed.json", "lesson-01-adaptive-proceed"},
+	}
+	actions := make(map[lessonv2.Decision]teaching.TeachingAction, len(specs))
+	for _, spec := range specs {
+		raw, err := os.ReadFile(filepath.Join(contractsDir, "examples", spec.fixture))
+		if err != nil {
+			t.Fatalf("read %s: %v", spec.fixture, err)
+		}
+		action, err := teaching.ParseAction(raw)
+		if err != nil {
+			t.Fatalf("parse %s: %v", spec.fixture, err)
+		}
+		if action.ActionID != spec.actionID {
+			t.Fatalf("%s action_id = %q, want %q", spec.fixture, action.ActionID, spec.actionID)
+		}
+		actions[spec.decision] = action
+	}
+	return actions
 }
 
-func (v *recordingValidator) ValidateTeachingAction(raw []byte) error {
-	v.calls++
-	var value interface{}
-	return json.Unmarshal(raw, &value)
-}
-
-func TestSelectorMapsDecisionsToFixtures(t *testing.T) {
-	validator := &recordingValidator{}
-	selector, err := NewSelector(contractsDir, validator)
+func TestSelectorMapsDecisionsToActionSetActions(t *testing.T) {
+	actions := adaptiveActionsForTest(t)
+	selector, err := NewSelector(actions)
 	if err != nil {
 		t.Fatalf("NewSelector: %v", err)
-	}
-	if validator.calls != 4 {
-		t.Fatalf("validator calls = %d, want 4", validator.calls)
 	}
 
 	tests := []struct {
@@ -58,7 +77,7 @@ func TestSelectorMapsDecisionsToFixtures(t *testing.T) {
 }
 
 func TestSelectorRejectsUnknownDecision(t *testing.T) {
-	selector, err := NewSelector(contractsDir, &recordingValidator{})
+	selector, err := NewSelector(adaptiveActionsForTest(t))
 	if err != nil {
 		t.Fatalf("NewSelector: %v", err)
 	}
@@ -67,8 +86,20 @@ func TestSelectorRejectsUnknownDecision(t *testing.T) {
 	}
 }
 
-func TestSelectorRequiresValidator(t *testing.T) {
-	if _, err := NewSelector(contractsDir, nil); !errors.Is(err, ErrInvalidSelector) {
-		t.Fatalf("expected ErrInvalidSelector, got %v", err)
+func TestSelectorRequiresCompleteDecisionMappings(t *testing.T) {
+	if _, err := NewSelector(nil); !errors.Is(err, ErrInvalidSelector) {
+		t.Fatalf("expected ErrInvalidSelector for nil actions, got %v", err)
+	}
+
+	actions := adaptiveActionsForTest(t)
+	delete(actions, lessonv2.DecisionProceed)
+	if _, err := NewSelector(actions); !errors.Is(err, ErrInvalidSelector) {
+		t.Fatalf("expected ErrInvalidSelector for missing decision, got %v", err)
+	}
+
+	actions = adaptiveActionsForTest(t)
+	actions[lessonv2.Decision("unknown")] = actions[lessonv2.DecisionProceed]
+	if _, err := NewSelector(actions); !errors.Is(err, ErrInvalidSelector) {
+		t.Fatalf("expected ErrInvalidSelector for unsupported decision, got %v", err)
 	}
 }

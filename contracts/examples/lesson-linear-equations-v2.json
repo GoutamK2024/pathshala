@@ -1,0 +1,108 @@
+{
+  "schema_version": "2.0",
+  "lesson_id": "lesson-linear-equations-01",
+  "subject": "Mathematics",
+  "grade": 7,
+  "topic": "Introduction to solving linear equations",
+  "title": "Solving Simple Linear Equations",
+  "teaching_strategy": "guideline_based",
+  "adaptation_freedom": "moderate",
+  "prerequisites": [
+    {
+      "id": "prereq-basic-addition-subtraction",
+      "description": "Basic addition and subtraction.",
+      "gap_handling": "inline_refresher"
+    },
+    {
+      "id": "prereq-positive-integers",
+      "description": "Positive integers.",
+      "gap_handling": "inline_refresher"
+    },
+    {
+      "id": "prereq-simple-algebraic-expressions",
+      "description": "Simple algebraic expressions.",
+      "gap_handling": "inline_refresher"
+    }
+  ],
+  "learning_objectives": [
+    {
+      "id": "obj-equality",
+      "description": "Understand that equality means both sides have the same value.",
+      "expected_capability": "Recognise when two sides of an equation represent the same value.",
+      "mastery": {
+        "rule": "equality_same_value",
+        "evidence_requirement": "same_value_explanation"
+      },
+      "formative_assessment_methods": ["free_text_explanation"],
+      "summative_assessment_methods": ["free_text_explanation"]
+    },
+    {
+      "id": "obj-balance",
+      "description": "Understand that applying the same operation to both sides preserves equality.",
+      "expected_capability": "Explain why doing the same operation to both sides keeps an equation balanced.",
+      "mastery": {
+        "rule": "same_operation_balance",
+        "evidence_requirement": "same_operation_explanation"
+      },
+      "formative_assessment_methods": ["free_text_explanation"],
+      "summative_assessment_methods": ["free_text_explanation"]
+    },
+    {
+      "id": "obj-solve",
+      "description": "Solve a simple equation such as x + 5 = 12.",
+      "expected_capability": "Find the value of x that makes the equation true.",
+      "mastery": {
+        "rule": "numeric_solution",
+        "evidence_requirement": "numeric_solution"
+      },
+      "formative_assessment_methods": ["numeric_response"],
+      "summative_assessment_methods": ["numeric_response"]
+    },
+    {
+      "id": "obj-justify",
+      "description": "Explain why the resulting solution is correct.",
+      "expected_capability": "Substitute the solution and explain why it verifies the equation.",
+      "mastery": {
+        "rule": "substitution_check",
+        "evidence_requirement": "substitution_verification"
+      },
+      "formative_assessment_methods": ["free_text_explanation"],
+      "summative_assessment_methods": ["free_text_explanation"]
+    }
+  ],
+  "boundaries": {
+    "must_cover": [
+      "Equality means both sides have the same value.",
+      "Applying the same operation to both sides preserves equality.",
+      "Solving x + 5 = 12 by isolating x.",
+      "Verifying the solution by substitution."
+    ],
+    "must_not_cover": [
+      "Negative numbers.",
+      "Multi-step equations."
+    ]
+  },
+  "presentation_preferences": {
+    "required": ["visual_explanation", "worked_example"],
+    "preferred": [],
+    "restricted": []
+  },
+  "assessment": {
+    "prompt": "Substitute x = 7 into x + 5 = 12. Explain why this shows the solution is correct.",
+    "require_reasoning": true
+  },
+  "constraints": {
+    "operations": ["add", "subtract"],
+    "allow_negative_numbers": false,
+    "variable": "x"
+  },
+  "initial_equation": {
+    "left": { "variable": "x", "coefficient": 1, "constant": 5 },
+    "right": { "variable": "x", "coefficient": 0, "constant": 12 }
+  },
+  "action_set": {
+    "id": "linear-equations-core",
+    "version": 1,
+    "fixture": "linear-equations-actions-v1.json"
+  }
+}

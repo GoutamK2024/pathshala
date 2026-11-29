@@ -1,0 +1,266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LessonSpecificationV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "lesson_id",
+    "subject",
+    "grade",
+    "topic",
+    "title",
+    "teaching_strategy",
+    "adaptation_freedom",
+    "prerequisites",
+    "learning_objectives",
+    "boundaries",
+    "presentation_preferences",
+    "assessment",
+    "constraints",
+    "initial_equation",
+    "action_set"
+  ],
+  "properties": {
+    "schema_version": { "const": "2.0" },
+    "lesson_id": { "type": "string", "minLength": 1 },
+    "subject": { "type": "string", "minLength": 1 },
+    "grade": { "type": "integer", "minimum": 1, "maximum": 12 },
+    "topic": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "teaching_strategy": { "enum": ["guideline_based", "prescriptive"] },
+    "adaptation_freedom": { "enum": ["flexible", "moderate", "restricted"] },
+    "prerequisites": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/prerequisite" }
+    },
+    "learning_objectives": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/learningObjective" }
+    },
+    "boundaries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["must_cover", "must_not_cover"],
+      "properties": {
+        "must_cover": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "must_not_cover": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "presentation_preferences": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required", "preferred", "restricted"],
+      "properties": {
+        "required": { "$ref": "#/$defs/presentationMethods" },
+        "preferred": { "$ref": "#/$defs/presentationMethods" },
+        "restricted": { "$ref": "#/$defs/presentationMethods" }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "allOf": [
+              { "properties": { "required": { "contains": { "const": "visual_explanation" } } } },
+              { "properties": { "restricted": { "contains": { "const": "visual_explanation" } } } }
+            ]
+          },
+          {
+            "allOf": [
+              { "properties": { "required": { "contains": { "const": "diagram" } } } },
+              { "properties": { "restricted": { "contains": { "const": "diagram" } } } }
+            ]
+          },
+          {
+            "allOf": [
+              { "properties": { "required": { "contains": { "const": "analogy" } } } },
+              { "properties": { "restricted": { "contains": { "const": "analogy" } } } }
+            ]
+          },
+          {
+            "allOf": [
+              { "properties": { "required": { "contains": { "const": "worked_example" } } } },
+              { "properties": { "restricted": { "contains": { "const": "worked_example" } } } }
+            ]
+          }
+        ]
+      }
+    },
+    "assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompt", "require_reasoning"],
+      "properties": {
+        "prompt": { "type": "string", "minLength": 1 },
+        "require_reasoning": { "const": true }
+      }
+    },
+    "constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operations", "allow_negative_numbers", "variable"],
+      "properties": {
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "enum": ["add", "subtract"] }
+        },
+        "allow_negative_numbers": { "const": false },
+        "variable": { "const": "x" }
+      }
+    },
+    "initial_equation": { "$ref": "#/$defs/equation" },
+    "action_set": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "fixture"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "version": { "type": "integer", "minimum": 1 },
+        "fixture": { "$ref": "#/$defs/fixtureReference" }
+      }
+    }
+  },
+  "$defs": {
+    "prerequisite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "description", "gap_handling"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "gap_handling": { "enum": ["inline_refresher", "recommend_lesson"] },
+        "recommended_lesson_id": { "type": "string", "minLength": 1 }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "gap_handling": { "const": "recommend_lesson" } },
+            "required": ["gap_handling"]
+          },
+          "then": { "required": ["recommended_lesson_id"] }
+        },
+        {
+          "if": {
+            "properties": { "gap_handling": { "const": "inline_refresher" } },
+            "required": ["gap_handling"]
+          },
+          "then": { "not": { "required": ["recommended_lesson_id"] } }
+        }
+      ]
+    },
+    "learningObjective": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "description",
+        "expected_capability",
+        "mastery",
+        "formative_assessment_methods",
+        "summative_assessment_methods"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "expected_capability": { "type": "string", "minLength": 1 },
+        "mastery": { "$ref": "#/$defs/mastery" },
+        "formative_assessment_methods": { "$ref": "#/$defs/assessmentMethods" },
+        "summative_assessment_methods": { "$ref": "#/$defs/assessmentMethods" }
+      }
+    },
+    "mastery": {
+      "description": "Stable rule IDs identify intended mastery criteria. They do not make a rule executable; runtime implementation remains separate.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "evidence_requirement"],
+      "properties": {
+        "rule": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Documented rule IDs: equality_same_value, same_operation_balance, numeric_solution, substitution_check.",
+          "enum": [
+            "equality_same_value",
+            "same_operation_balance",
+            "numeric_solution",
+            "substitution_check"
+          ]
+        },
+        "evidence_requirement": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Documented evidence IDs: same_value_explanation, same_operation_explanation, numeric_solution, substitution_verification.",
+          "enum": [
+            "same_value_explanation",
+            "same_operation_explanation",
+            "numeric_solution",
+            "substitution_verification"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "rule": { "const": "equality_same_value" } } },
+          "then": { "properties": { "evidence_requirement": { "const": "same_value_explanation" } } }
+        },
+        {
+          "if": { "properties": { "rule": { "const": "same_operation_balance" } } },
+          "then": { "properties": { "evidence_requirement": { "const": "same_operation_explanation" } } }
+        },
+        {
+          "if": { "properties": { "rule": { "const": "numeric_solution" } } },
+          "then": { "properties": { "evidence_requirement": { "const": "numeric_solution" } } }
+        },
+        {
+          "if": { "properties": { "rule": { "const": "substitution_check" } } },
+          "then": { "properties": { "evidence_requirement": { "const": "substitution_verification" } } }
+        }
+      ]
+    },
+    "assessmentMethods": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["free_text_explanation", "numeric_response"] }
+    },
+    "presentationMethods": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": ["visual_explanation", "diagram", "analogy", "worked_example"]
+      }
+    },
+    "fixtureReference": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.json$"
+    },
+    "term": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variable", "coefficient", "constant"],
+      "properties": {
+        "variable": { "const": "x" },
+        "coefficient": { "type": "integer" },
+        "constant": { "type": "integer" }
+      }
+    },
+    "equation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["left", "right"],
+      "properties": {
+        "left": { "$ref": "#/$defs/term" },
+        "right": { "$ref": "#/$defs/term" }
+      }
+    }
+  }
+}

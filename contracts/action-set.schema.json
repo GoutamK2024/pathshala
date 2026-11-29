@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ActionSet",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "action_set_id",
+    "version",
+    "normal_actions",
+    "adaptive_actions"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "action_set_id": { "type": "string", "minLength": 1 },
+    "version": { "type": "integer", "minimum": 1 },
+    "normal_actions": {
+      "description": "Authoritative ordering for normal lesson actions. Sequence positions must be unique and must match referenced Teaching Action fixtures.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/normalAction" }
+    },
+    "adaptive_actions": {
+      "description": "Alternatives selected by adaptation decision. They are separate from normal sequencing.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/adaptiveAction" }
+    }
+  },
+  "$defs": {
+    "normalAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action_id", "fixture", "sequence", "role", "objectives"],
+      "properties": {
+        "action_id": { "type": "string", "minLength": 1 },
+        "fixture": { "$ref": "#/$defs/fixtureReference" },
+        "sequence": {
+          "description": "Authoring sequence; must match the referenced Teaching Action fixture sequence.",
+          "$ref": "#/$defs/sequence"
+        },
+        "role": { "enum": ["instruction", "formative_check", "summative_check"] },
+        "objectives": { "$ref": "#/$defs/nonEmptyObjectiveReferences" }
+      }
+    },
+    "adaptiveAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action_id", "fixture", "sequence", "role", "objectives", "decision"],
+      "properties": {
+        "action_id": { "type": "string", "minLength": 1 },
+        "fixture": { "$ref": "#/$defs/fixtureReference" },
+        "sequence": {
+          "description": "Retained Teaching Action sequence metadata. Adaptive actions remain outside normal sequencing.",
+          "$ref": "#/$defs/sequence"
+        },
+        "role": { "const": "adaptive_alternative" },
+        "objectives": {
+          "description": "May be empty when an action supports the teaching process without directly advancing an objective.",
+          "$ref": "#/$defs/objectiveReferences"
+        },
+        "decision": { "enum": ["clarify", "remediate", "ask_follow_up", "proceed"] }
+      }
+    },
+    "nonEmptyObjectiveReferences": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "objectiveReferences": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "fixtureReference": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.json$"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

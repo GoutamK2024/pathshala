@@ -39,6 +39,11 @@ const (
 	adaptiveSuffix   = "/adaptive"
 )
 
+var (
+	errAdaptiveActionRequired = errors.New("adaptive action is required")
+	errUnexpectedAction       = errors.New("expected authored action")
+)
+
 type ServerConfig struct {
 	ContractsDir       string
 	LessonV2Fixture    string
@@ -50,6 +55,11 @@ type evaluationContext struct {
 	SourceEventID    string
 	SelectedActionID string
 	ObjectiveIDs     []progress.ObjectiveID
+}
+
+type evaluationResponseKey struct {
+	actionID string
+	eventID  string
 }
 
 type Server struct {
@@ -64,11 +74,13 @@ type Server struct {
 	normalActions           *resolution.NormalResolver
 	initialState            whiteboard.State
 	demoAction              json.RawMessage
-	contextMu               sync.Mutex
+	lifecycleMu             sync.RWMutex
 	pendingContextsByAction map[string]string
 	evaluationContexts      map[string]evaluationContext
-	contextByResponse       map[string]string
+	contextByResponse       map[evaluationResponseKey]string
 	nextContextID           uint64
+	// Checkpoint hooks are test-only, run under lifecycleMu, and must never re-enter lifecycle-locked server methods.
+	checkpoint func(string)
 }
 
 func DefaultServerConfig(contractsDir string) ServerConfig {
@@ -209,8 +221,14 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		demoAction:              demoAction,
 		pendingContextsByAction: make(map[string]string),
 		evaluationContexts:      make(map[string]evaluationContext),
-		contextByResponse:       make(map[string]string),
+		contextByResponse:       make(map[evaluationResponseKey]string),
 	}, nil
+}
+
+func (s *Server) checkpointNow(phase string) {
+	if s.checkpoint != nil {
+		s.checkpoint(phase)
+	}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -231,7 +249,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == pathLesson:
 		writeJSON(w, http.StatusOK, s.lesson)
 	case r.Method == http.MethodGet && r.URL.Path == pathBoard:
-		writeJSON(w, http.StatusOK, s.engine.Snapshot())
+		s.lifecycleMu.RLock()
+		state := s.engine.Snapshot()
+		s.lifecycleMu.RUnlock()
+		writeJSON(w, http.StatusOK, state)
 	case r.Method == http.MethodPost && r.URL.Path == pathBoardReset:
 		s.resetBoard(w)
 	case r.Method == http.MethodGet && r.URL.Path == pathDemoAction:
@@ -241,7 +262,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == pathNextAction:
 		s.nextAction(w)
 	case r.Method == http.MethodGet && r.URL.Path == pathProgress:
-		writeJSON(w, http.StatusOK, s.progress.Snapshot())
+		s.lifecycleMu.RLock()
+		snapshot := s.progress.Snapshot()
+		s.lifecycleMu.RUnlock()
+		writeJSON(w, http.StatusOK, snapshot)
 	case r.Method == http.MethodPost && r.URL.Path == pathActions:
 		s.applyAction(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == pathEvents:
@@ -258,14 +282,26 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resetBoard(w http.ResponseWriter) {
-	if err := s.engine.Reset(s.initialState); err != nil {
+	s.checkpointNow("reset-before-lock")
+	s.lifecycleMu.Lock()
+	state, err := s.resetBoardLocked()
+	s.lifecycleMu.Unlock()
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) resetBoardLocked() (whiteboard.State, error) {
+	s.checkpointNow("reset-start")
+	if err := s.engine.Reset(s.initialState); err != nil {
+		return whiteboard.State{}, err
 	}
 	s.processor.Reset()
 	s.progress.Reset()
 	s.resetEvaluationContexts()
-	writeJSON(w, http.StatusOK, s.engine.Snapshot())
+	return s.engine.Snapshot(), nil
 }
 
 func sameTeachingAction(left, right teaching.TeachingAction) bool {
@@ -295,43 +331,53 @@ func (s *Server) applyAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return
 	}
+
+	s.lifecycleMu.Lock()
+	execution, state, err := s.applyActionLocked(action)
+	s.lifecycleMu.Unlock()
+	if err != nil {
+		writeError(w, statusForError(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, actionResponse{Execution: execution, State: state})
+}
+
+func (s *Server) applyActionLocked(action teaching.TeachingAction) (teaching.ExecutionResult, whiteboard.State, error) {
 	if !s.processor.HasAppliedAction(action.ActionID) {
 		sequence := s.processor.Sequence() + 1
 		expected, ok, err := s.normalActions.Next(sequence)
 		if err != nil {
 			if errors.Is(err, resolution.ErrActionNotFound) {
-				writeError(w, http.StatusConflict, fmt.Errorf("adaptive action is required at sequence %d", sequence))
-				return
+				return teaching.ExecutionResult{}, whiteboard.State{}, fmt.Errorf("%w at sequence %d", errAdaptiveActionRequired, sequence)
 			}
-			writeError(w, statusForError(err), err)
-			return
+			return teaching.ExecutionResult{}, whiteboard.State{}, err
 		}
 		if !ok {
-			writeError(w, http.StatusConflict, fmt.Errorf("adaptive action is required at sequence %d", sequence))
-			return
+			return teaching.ExecutionResult{}, whiteboard.State{}, fmt.Errorf("%w at sequence %d", errAdaptiveActionRequired, sequence)
 		}
 		if !sameTeachingAction(action, expected) {
-			writeError(w, http.StatusConflict, fmt.Errorf("expected authored action %q for sequence %d", expected.ActionID, sequence))
-			return
+			return teaching.ExecutionResult{}, whiteboard.State{}, fmt.Errorf("%w %q for sequence %d", errUnexpectedAction, expected.ActionID, sequence)
 		}
 	}
 
 	execution, state, err := s.processor.Process(action)
 	if err != nil {
-		writeError(w, statusForError(err), err)
-		return
+		return teaching.ExecutionResult{}, whiteboard.State{}, err
 	}
 	s.progress.MarkActionApplied(action.ActionID)
-	writeJSON(w, http.StatusOK, actionResponse{Execution: execution, State: state})
+	return execution, state, nil
 }
 
 func (s *Server) nextAction(w http.ResponseWriter) {
+	s.lifecycleMu.RLock()
 	if s.processor.HasPending() {
+		s.lifecycleMu.RUnlock()
 		writeError(w, http.StatusConflict, errors.New("current action is awaiting completion"))
 		return
 	}
 	sequence := s.processor.Sequence() + 1
 	action, ok, err := s.normalActions.Next(sequence)
+	s.lifecycleMu.RUnlock()
 	if err != nil {
 		if errors.Is(err, resolution.ErrActionNotFound) {
 			writeError(w, http.StatusNotFound, fmt.Errorf("no authored action for sequence %d", sequence))
@@ -363,16 +409,13 @@ func (s *Server) submitEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.processor.SubmitEvent(event)
+	s.checkpointNow("event-before-lock")
+	s.lifecycleMu.Lock()
+	result, err := s.submitEventLocked(event)
+	s.lifecycleMu.Unlock()
 	if err != nil {
 		writeError(w, statusForError(err), err)
 		return
-	}
-	if event.Type == teaching.EventStudentResponse {
-		question, _ := s.processor.InteractionPrompt(event.ActionID)
-		evaluated := s.evaluator.Evaluate(event.ActionID, question, event.Response)
-		objectiveIDs := mergeObjectiveIDs(s.progress.ObjectivesForAction(event.ActionID), s.bindEvaluationContext(event.ActionID, event.EventID))
-		s.progress.RecordResponseForObjectives(event.ActionID, event.EventID, event.Response, evaluated, objectiveIDs)
 	}
 	writeJSON(w, http.StatusOK, eventResponse{
 		EventID:         result.EventID,
@@ -381,6 +424,21 @@ func (s *Server) submitEvent(w http.ResponseWriter, r *http.Request) {
 		Idempotent:      result.Idempotent,
 		ActionCompleted: result.ActionCompleted,
 	})
+}
+
+func (s *Server) submitEventLocked(event teaching.RuntimeEvent) (teaching.EventResult, error) {
+	result, err := s.processor.SubmitEvent(event)
+	if err != nil {
+		return teaching.EventResult{}, err
+	}
+	s.checkpointNow("event-accepted")
+	if event.Type == teaching.EventStudentResponse {
+		question, _ := s.processor.InteractionPrompt(event.ActionID)
+		evaluated := s.evaluator.Evaluate(event.ActionID, question, event.Response)
+		objectiveIDs := mergeObjectiveIDs(s.progress.ObjectivesForAction(event.ActionID), s.bindEvaluationContext(event.ActionID, event.EventID))
+		s.progress.RecordResponseForObjectives(event.ActionID, event.EventID, event.Response, evaluated, objectiveIDs)
+	}
+	return result, nil
 }
 
 func (s *Server) evaluateStoredResponse(actionID string) (evaluatedDecision, error) {
@@ -404,7 +462,9 @@ func (s *Server) evaluateStoredResponse(actionID string) (evaluatedDecision, err
 }
 
 func (s *Server) evaluateAction(w http.ResponseWriter, _ *http.Request, actionID string) {
+	s.lifecycleMu.RLock()
 	evaluated, err := s.evaluateStoredResponse(actionID)
+	s.lifecycleMu.RUnlock()
 	if err != nil {
 		writeError(w, statusForError(err), err)
 		return
@@ -417,37 +477,46 @@ func (s *Server) evaluateAction(w http.ResponseWriter, _ *http.Request, actionID
 }
 
 func (s *Server) adaptiveAction(w http.ResponseWriter, _ *http.Request, actionID string) {
-	evaluated, err := s.evaluateStoredResponse(actionID)
+	s.lifecycleMu.Lock()
+	response, err := s.adaptiveActionLocked(actionID)
+	s.lifecycleMu.Unlock()
 	if err != nil {
 		writeError(w, statusForError(err), err)
 		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) adaptiveActionLocked(actionID string) (adaptiveResponse, error) {
+	evaluated, err := s.evaluateStoredResponse(actionID)
+	if err != nil {
+		return adaptiveResponse{}, err
 	}
 	sourceEvent, ok := s.processor.AcceptedResponse(actionID)
 	if !ok {
-		err := fmt.Errorf("%w: %q", teaching.ErrResponseNotAvailable, actionID)
-		writeError(w, statusForError(err), err)
-		return
+		return adaptiveResponse{}, fmt.Errorf("%w: %q", teaching.ErrResponseNotAvailable, actionID)
 	}
 	action, err := s.selector.Select(evaluated.Decision)
 	if err != nil {
-		writeError(w, statusForError(err), err)
-		return
+		return adaptiveResponse{}, err
 	}
 	execution, state, err := s.processor.Process(action)
 	if err != nil {
-		writeError(w, statusForError(err), err)
-		return
+		return adaptiveResponse{}, err
 	}
-	s.setPendingEvaluationContext(actionID, sourceEvent.EventID, action.ActionID, s.progress.ObjectivesForAction(actionID))
-	s.progress.MarkActionApplied(action.ActionID)
-	writeJSON(w, http.StatusOK, adaptiveResponse{
+	s.checkpointNow("adaptive-applied")
+	if execution.Applied {
+		s.setPendingEvaluationContext(actionID, sourceEvent.EventID, action.ActionID, s.progress.ObjectivesForAction(actionID))
+		s.progress.MarkActionApplied(action.ActionID)
+	}
+	return adaptiveResponse{
 		Evaluation:      evaluated.Result,
 		Decision:        evaluated.Decision,
 		DecisionMessage: evaluation.DecisionMessage(evaluated.Decision),
 		Action:          action,
 		Execution:       execution,
 		State:           state,
-	})
+	}, nil
 }
 
 func mergeObjectiveIDs(groups ...[]progress.ObjectiveID) []progress.ObjectiveID {
@@ -466,9 +535,6 @@ func mergeObjectiveIDs(groups ...[]progress.ObjectiveID) []progress.ObjectiveID 
 }
 
 func (s *Server) setPendingEvaluationContext(sourceActionID, sourceEventID, selectedActionID string, objectiveIDs []progress.ObjectiveID) {
-	s.contextMu.Lock()
-	defer s.contextMu.Unlock()
-
 	for _, contextID := range s.pendingContextsByAction {
 		delete(s.evaluationContexts, contextID)
 	}
@@ -486,10 +552,7 @@ func (s *Server) setPendingEvaluationContext(sourceActionID, sourceEventID, sele
 }
 
 func (s *Server) bindEvaluationContext(actionID, eventID string) []progress.ObjectiveID {
-	responseKey := actionID + "|" + eventID
-
-	s.contextMu.Lock()
-	defer s.contextMu.Unlock()
+	responseKey := evaluationResponseKey{actionID: actionID, eventID: eventID}
 
 	if contextID, ok := s.contextByResponse[responseKey]; ok {
 		context, ok := s.evaluationContexts[contextID]
@@ -514,12 +577,9 @@ func (s *Server) bindEvaluationContext(actionID, eventID string) []progress.Obje
 }
 
 func (s *Server) resetEvaluationContexts() {
-	s.contextMu.Lock()
-	defer s.contextMu.Unlock()
-
 	s.pendingContextsByAction = make(map[string]string)
 	s.evaluationContexts = make(map[string]evaluationContext)
-	s.contextByResponse = make(map[string]string)
+	s.contextByResponse = make(map[evaluationResponseKey]string)
 	s.nextContextID = 0
 }
 
@@ -539,7 +599,10 @@ func (s *Server) checkSolution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	content, ok := equationContent(s.engine.Snapshot(), request.ObjectID)
+	s.lifecycleMu.RLock()
+	state := s.engine.Snapshot()
+	s.lifecycleMu.RUnlock()
+	content, ok := equationContent(state, request.ObjectID)
 	if !ok {
 		writeError(w, http.StatusUnprocessableEntity, fmt.Errorf("object %q is not a visible equation", request.ObjectID))
 		return
@@ -602,7 +665,9 @@ func statusForError(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, teaching.ErrInvalidEvent):
 		return http.StatusBadRequest
-	case errors.Is(err, teaching.ErrActionConflict),
+	case errors.Is(err, errAdaptiveActionRequired),
+		errors.Is(err, errUnexpectedAction),
+		errors.Is(err, teaching.ErrActionConflict),
 		errors.Is(err, teaching.ErrSequenceMismatch),
 		errors.Is(err, teaching.ErrVersionConflict),
 		errors.Is(err, teaching.ErrActionCompleted),

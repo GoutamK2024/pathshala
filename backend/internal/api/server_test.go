@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"pathshala/backend/internal/evaluation"
 	"pathshala/backend/internal/lessonv2"
@@ -998,5 +1000,278 @@ func TestApplyActionRejectsUnexpectedAuthoredActions(t *testing.T) {
 	}
 	if response := request(t, handler, http.MethodPost, pathActions, next.Body.String()); response.Code != http.StatusOK {
 		t.Fatalf("apply expected solve action: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func waitForLifecycleSignal(t *testing.T, ch <-chan struct{}, message string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal(message)
+	}
+}
+
+func waitForRecorder(t *testing.T, ch <-chan *httptest.ResponseRecorder, message string) *httptest.ResponseRecorder {
+	t.Helper()
+	select {
+	case recorder := <-ch:
+		return recorder
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal(message)
+		return nil
+	}
+}
+
+func TestAdaptiveContextInstallationBlocksEventSubmission(t *testing.T) {
+	server := newTestServer(t)
+	handler := server.Handler()
+	sourceActionID := "lesson-01-step-01"
+	followUpActionID := "lesson-01-adaptive-ask-follow-up"
+
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
+		t.Fatalf("apply initial action: %d %s", response.Code, response.Body.String())
+	}
+	if response := eventRequest(t, handler, "event-adaptive-race-source", sourceActionID, teaching.EventStudentResponse, "Because that's the rule."); response.Code != http.StatusOK {
+		t.Fatalf("submit source response: %d %s", response.Code, response.Body.String())
+	}
+
+	adaptiveApplied := make(chan struct{})
+	releaseAdaptive := make(chan struct{})
+	eventAtLock := make(chan struct{})
+	eventAccepted := make(chan struct{})
+	var adaptiveOnce, eventAtLockOnce, eventOnce, releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseAdaptive) }) }
+	defer release()
+
+	server.checkpoint = func(phase string) {
+		switch phase {
+		case "adaptive-applied":
+			adaptiveOnce.Do(func() { close(adaptiveApplied) })
+			<-releaseAdaptive
+		case "event-before-lock":
+			eventAtLockOnce.Do(func() { close(eventAtLock) })
+		case "event-accepted":
+			eventOnce.Do(func() { close(eventAccepted) })
+		}
+	}
+
+	adaptiveDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		adaptiveDone <- request(t, handler, http.MethodPost, adaptivePath(sourceActionID), "")
+	}()
+	waitForLifecycleSignal(t, adaptiveApplied, "adaptive action did not reach context installation")
+
+	eventDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		eventDone <- eventRequest(t, handler, "event-adaptive-race-follow-up", followUpActionID, teaching.EventStudentResponse, "Both sides stay equal when we do the same thing.")
+	}()
+	waitForLifecycleSignal(t, eventAtLock, "event did not reach the lifecycle-lock boundary")
+	if server.lifecycleMu.TryLock() {
+		server.lifecycleMu.Unlock()
+		t.Fatal("lifecycle lock was not held by adaptive action")
+	}
+	select {
+	case <-eventAccepted:
+		t.Fatal("event crossed the lifecycle boundary before adaptive context installation")
+	default:
+	}
+	if _, ok := server.processor.AcceptedResponse(followUpActionID); ok {
+		t.Fatal("follow-up response was accepted before adaptive context installation")
+	}
+
+	release()
+	adaptiveResponse := waitForRecorder(t, adaptiveDone, "adaptive request did not finish")
+	if adaptiveResponse.Code != http.StatusOK {
+		t.Fatalf("adaptive request: %d %s", adaptiveResponse.Code, adaptiveResponse.Body.String())
+	}
+	eventResponse := waitForRecorder(t, eventDone, "event request did not finish")
+	if eventResponse.Code != http.StatusOK {
+		t.Fatalf("event request: %d %s", eventResponse.Code, eventResponse.Body.String())
+	}
+
+	snapshot := progressSnapshot(t, handler)
+	if got := objectiveStatus(t, snapshot, progress.ObjectiveBalance); got != progress.StatusDemonstrated {
+		t.Fatalf("inherited balance status = %s, want demonstrated", got)
+	}
+	evidence := evidenceForObjective(t, snapshot, progress.ObjectiveBalance)
+	if len(evidence) != 1 {
+		t.Fatalf("inherited balance evidence count = %d, want 1", len(evidence))
+	}
+	if evidence[0].EventID != "event-adaptive-race-follow-up" || evidence[0].ActionID != followUpActionID {
+		t.Fatalf("unexpected inherited evidence: %+v", evidence[0])
+	}
+}
+
+func TestResetBlocksEventProgressRecording(t *testing.T) {
+	server := newTestServer(t)
+	handler := server.Handler()
+	actionID := "lesson-01-step-01"
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
+		t.Fatalf("apply initial action: %d %s", response.Code, response.Body.String())
+	}
+
+	eventAccepted := make(chan struct{})
+	releaseEvent := make(chan struct{})
+	resetAtLock := make(chan struct{})
+	resetStarted := make(chan struct{})
+	var eventOnce, resetAtLockOnce, resetOnce, releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseEvent) }) }
+	defer release()
+
+	server.checkpoint = func(phase string) {
+		switch phase {
+		case "event-accepted":
+			eventOnce.Do(func() { close(eventAccepted) })
+			<-releaseEvent
+		case "reset-before-lock":
+			resetAtLockOnce.Do(func() { close(resetAtLock) })
+		case "reset-start":
+			resetOnce.Do(func() { close(resetStarted) })
+		}
+	}
+
+	eventDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		eventDone <- eventRequest(t, handler, "event-reset-race", actionID, teaching.EventStudentResponse, "Subtracting 5 from both sides keeps the equation balanced because both sides change by the same amount.")
+	}()
+	waitForLifecycleSignal(t, eventAccepted, "event was not accepted")
+
+	resetDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		resetDone <- request(t, handler, http.MethodPost, pathBoardReset, "")
+	}()
+	waitForLifecycleSignal(t, resetAtLock, "reset did not reach the lifecycle-lock boundary")
+	if server.lifecycleMu.TryLock() {
+		server.lifecycleMu.Unlock()
+		t.Fatal("lifecycle lock was not held by event submission")
+	}
+	select {
+	case <-resetStarted:
+		t.Fatal("reset crossed the lifecycle boundary while event progress recording was in progress")
+	default:
+	}
+
+	release()
+	eventResponse := waitForRecorder(t, eventDone, "event request did not finish")
+	if eventResponse.Code != http.StatusOK {
+		t.Fatalf("event request: %d %s", eventResponse.Code, eventResponse.Body.String())
+	}
+	resetResponse := waitForRecorder(t, resetDone, "reset request did not finish")
+	if resetResponse.Code != http.StatusOK {
+		t.Fatalf("reset request: %d %s", resetResponse.Code, resetResponse.Body.String())
+	}
+
+	snapshot := progressSnapshot(t, handler)
+	for _, objective := range snapshot.Objectives {
+		if objective.Status != progress.StatusNotStarted || len(objective.Evidence) != 0 {
+			t.Fatalf("objective %s survived reset: %+v", objective.ID, objective)
+		}
+	}
+}
+
+func TestEventAfterResetUsesResetState(t *testing.T) {
+	server := newTestServer(t)
+	handler := server.Handler()
+	actionID := "lesson-01-step-01"
+
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
+		t.Fatalf("apply initial action: %d %s", response.Code, response.Body.String())
+	}
+	if response := eventRequest(t, handler, "event-before-reset", actionID, teaching.EventStudentResponse, "Both sides have the same value, and subtracting 5 from both sides keeps them equal."); response.Code != http.StatusOK {
+		t.Fatalf("submit pre-reset response: %d %s", response.Code, response.Body.String())
+	}
+	if response := request(t, handler, http.MethodPost, pathBoardReset, ""); response.Code != http.StatusOK {
+		t.Fatalf("reset board: %d %s", response.Code, response.Body.String())
+	}
+
+	stale := eventRequest(t, handler, "event-before-reset", actionID, teaching.EventStudentResponse, "Both sides have the same value, and subtracting 5 from both sides keeps them equal.")
+	if stale.Code != http.StatusNotFound {
+		t.Fatalf("stale event after reset = %d, want 404: %s", stale.Code, stale.Body.String())
+	}
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
+		t.Fatalf("reapply initial action: %d %s", response.Code, response.Body.String())
+	}
+	fresh := eventRequest(t, handler, "event-after-reset", actionID, teaching.EventStudentResponse, "Both sides have the same value, and subtracting 5 from both sides keeps them equal.")
+	if fresh.Code != http.StatusOK {
+		t.Fatalf("fresh event after reset: %d %s", fresh.Code, fresh.Body.String())
+	}
+
+	snapshot := progressSnapshot(t, handler)
+	if got := objectiveStatus(t, snapshot, progress.ObjectiveBalance); got != progress.StatusDemonstrated {
+		t.Fatalf("balance status after fresh event = %s, want demonstrated", got)
+	}
+	if got := len(evidenceForObjective(t, snapshot, progress.ObjectiveBalance)); got != 1 {
+		t.Fatalf("balance evidence count after fresh event = %d, want 1", got)
+	}
+}
+
+func TestAdaptiveReplayDoesNotCreatePendingContext(t *testing.T) {
+	server := newTestServer(t)
+	handler := server.Handler()
+	sourceActionID := "lesson-01-step-01"
+
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
+		t.Fatalf("apply initial action: %d %s", response.Code, response.Body.String())
+	}
+	if response := eventRequest(t, handler, "event-adaptive-replay", sourceActionID, teaching.EventStudentResponse, "Subtracting 5 from both sides keeps the equation balanced because both sides change by the same amount."); response.Code != http.StatusOK {
+		t.Fatalf("submit source response: %d %s", response.Code, response.Body.String())
+	}
+
+	firstRaw := request(t, handler, http.MethodPost, adaptivePath(sourceActionID), "")
+	if firstRaw.Code != http.StatusOK {
+		t.Fatalf("first adaptive request: %d %s", firstRaw.Code, firstRaw.Body.String())
+	}
+	var first adaptiveResponse
+	if err := json.Unmarshal(firstRaw.Body.Bytes(), &first); err != nil {
+		t.Fatalf("decode first adaptive response: %v", err)
+	}
+	if response := eventRequest(t, handler, "event-adaptive-replay-complete", first.Action.ActionID, teaching.EventStudentResponse, "Both sides have the same value."); response.Code != http.StatusOK {
+		t.Fatalf("complete adaptive action: %d %s", response.Code, response.Body.String())
+	}
+	if _, ok := server.pendingContextsByAction[first.Action.ActionID]; ok {
+		t.Fatal("pending context survived adaptive action completion")
+	}
+	contextCount := len(server.evaluationContexts)
+
+	secondRaw := request(t, handler, http.MethodPost, adaptivePath(sourceActionID), "")
+	if secondRaw.Code != http.StatusOK {
+		t.Fatalf("replayed adaptive request: %d %s", secondRaw.Code, secondRaw.Body.String())
+	}
+	var second adaptiveResponse
+	if err := json.Unmarshal(secondRaw.Body.Bytes(), &second); err != nil {
+		t.Fatalf("decode replayed adaptive response: %v", err)
+	}
+	if second.Execution.Applied || !second.Execution.Idempotent {
+		t.Fatalf("replayed adaptive execution should be idempotent: %+v", second.Execution)
+	}
+	if _, ok := server.pendingContextsByAction[first.Action.ActionID]; ok {
+		t.Fatal("idempotent replay created stale pending context")
+	}
+	if len(server.evaluationContexts) != contextCount {
+		t.Fatalf("idempotent replay changed context count from %d to %d", contextCount, len(server.evaluationContexts))
+	}
+}
+
+func TestEvaluationContextUsesTypedResponseKey(t *testing.T) {
+	server := newTestServer(t)
+	server.setPendingEvaluationContext("source-1", "event-source-1", "a|b", []progress.ObjectiveID{progress.ObjectiveBalance})
+
+	first := server.bindEvaluationContext("a|b", "c")
+	if len(first) != 1 || first[0] != progress.ObjectiveBalance {
+		t.Fatalf("first bound objectives = %v, want balance", first)
+	}
+
+	server.setPendingEvaluationContext("source-2", "event-source-2", "a", []progress.ObjectiveID{progress.ObjectiveSolve})
+	second := server.bindEvaluationContext("a", "b|c")
+	if len(second) != 1 || second[0] != progress.ObjectiveSolve {
+		t.Fatalf("second bound objectives = %v, want solve", second)
+	}
+
+	if again := server.bindEvaluationContext("a|b", "c"); len(again) != 1 || again[0] != progress.ObjectiveBalance {
+		t.Fatalf("first context after collision = %v, want balance", again)
+	}
+	if again := server.bindEvaluationContext("a", "b|c"); len(again) != 1 || again[0] != progress.ObjectiveSolve {
+		t.Fatalf("second context after collision = %v, want solve", again)
 	}
 }

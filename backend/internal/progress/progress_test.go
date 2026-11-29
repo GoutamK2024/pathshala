@@ -330,3 +330,31 @@ func TestEvidenceCarriesActionEventEvaluatorAndOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestEvidenceUsesTypedKeyWithoutDelimiterCollisions(t *testing.T) {
+	cfg := testConfig()
+	cfg.Objectives[0].ID = ObjectiveID("obj|a")
+	cfg.Objectives[1].ID = ObjectiveID("obj")
+	cfg.ObjectivesByAction = map[string][]ObjectiveID{
+		"act":   {ObjectiveID("obj|a")},
+		"a|act": {ObjectiveID("obj")},
+	}
+	tracker, err := NewTracker(cfg)
+	if err != nil {
+		t.Fatalf("NewTracker: %v", err)
+	}
+
+	result := evaluation.Result{Outcome: evaluation.OutcomeUnderstood, Evaluator: evaluation.EvaluatorID}
+	tracker.RecordResponseForObjectives("act", "event-1", "Both sides have the same value.", result, []ObjectiveID{ObjectiveID("obj|a")})
+	tracker.RecordResponseForObjectives("a|act", "event-1", "Subtracting 5 from both sides keeps them equal.", result, []ObjectiveID{ObjectiveID("obj")})
+
+	snapshot := tracker.Snapshot()
+	for _, objectiveID := range []ObjectiveID{ObjectiveID("obj|a"), ObjectiveID("obj")} {
+		if statusFor(t, snapshot, objectiveID) != StatusDemonstrated {
+			t.Fatalf("%s status = %s", objectiveID, statusFor(t, snapshot, objectiveID))
+		}
+		if got := len(evidenceFor(t, snapshot, objectiveID)); got != 1 {
+			t.Fatalf("%s evidence count = %d", objectiveID, got)
+		}
+	}
+}

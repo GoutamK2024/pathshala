@@ -59,6 +59,12 @@ type objectiveState struct {
 	rule lessonv2.MasteryRule
 }
 
+type evidenceKey struct {
+	objectiveID ObjectiveID
+	actionID    string
+	eventID     string
+}
+
 type Tracker struct {
 	mu                 sync.Mutex
 	lessonID           string
@@ -66,7 +72,7 @@ type Tracker struct {
 	definitions        []objectiveState
 	index              map[ObjectiveID]int
 	objectivesByAction map[string][]ObjectiveID
-	evidenceKeys       map[string]struct{}
+	evidenceKeys       map[evidenceKey]struct{}
 }
 
 func NewTracker(cfg Config) (*Tracker, error) {
@@ -79,7 +85,7 @@ func NewTracker(cfg Config) (*Tracker, error) {
 		solution:           cfg.Solution,
 		index:              make(map[ObjectiveID]int, len(cfg.Objectives)),
 		objectivesByAction: make(map[string][]ObjectiveID, len(cfg.ObjectivesByAction)),
-		evidenceKeys:       make(map[string]struct{}),
+		evidenceKeys:       make(map[evidenceKey]struct{}),
 	}
 	for _, definition := range cfg.Objectives {
 		tracker.index[definition.ID] = len(tracker.definitions)
@@ -134,7 +140,7 @@ func validateConfig(cfg Config) error {
 func (t *Tracker) Reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.evidenceKeys = make(map[string]struct{})
+	t.evidenceKeys = make(map[evidenceKey]struct{})
 	for i := range t.definitions {
 		t.definitions[i].Status = StatusNotStarted
 		t.definitions[i].Evidence = []Evidence{}
@@ -188,7 +194,7 @@ func (t *Tracker) recordResponse(actionID, eventID, response string, result eval
 			continue
 		}
 
-		key := string(objectiveID) + "|" + actionID + "|" + eventID
+		key := evidenceKey{objectiveID: objectiveID, actionID: actionID, eventID: eventID}
 		if _, ok := t.evidenceKeys[key]; ok {
 			continue
 		}

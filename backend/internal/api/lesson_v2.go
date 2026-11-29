@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"pathshala/backend/internal/lessonv2"
+	"pathshala/backend/internal/progress"
 	"pathshala/backend/internal/teaching"
 )
 
@@ -17,13 +18,6 @@ var (
 	ErrInvalidLessonV2 = errors.New("invalid lesson specification v2")
 
 	v2RuleNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-
-	documentedV2MasteryRules = map[lessonv2.MasteryRule]lessonv2.EvidenceRequirement{
-		lessonv2.MasteryRuleEqualitySameValue:    lessonv2.EvidenceSameValueExplanation,
-		lessonv2.MasteryRuleSameOperationBalance: lessonv2.EvidenceSameOperationExplanation,
-		lessonv2.MasteryRuleNumericSolution:      lessonv2.EvidenceNumericSolution,
-		lessonv2.MasteryRuleSubstitutionCheck:    lessonv2.EvidenceSubstitutionVerification,
-	}
 
 	supportedV2Decisions = []lessonv2.Decision{
 		lessonv2.DecisionClarify,
@@ -74,6 +68,41 @@ func validateV2ActionFixture(contractsDir string, schemas *SchemaValidator, fixt
 	return action, nil
 }
 
+func newProgressConfig(lesson teaching.LessonSpec, loaded *lessonv2.LoadedLesson) (progress.Config, error) {
+	solution, err := lesson.InitialEquation.Solution()
+	if err != nil {
+		return progress.Config{}, fmt.Errorf("lesson solution: %w", err)
+	}
+	cfg := progress.Config{
+		LessonID:           lesson.LessonID,
+		Solution:           solution,
+		ObjectivesByAction: make(map[string][]progress.ObjectiveID),
+	}
+	for _, objective := range loaded.Lesson.LearningObjectives {
+		cfg.Objectives = append(cfg.Objectives, progress.ObjectiveDefinition{
+			ID:                  progress.ObjectiveID(objective.ID),
+			Text:                objective.Description,
+			MasteryRule:         objective.Mastery.Rule,
+			EvidenceRequirement: objective.Mastery.EvidenceRequirement,
+		})
+	}
+	for _, action := range loaded.ActionSet.NormalActions {
+		cfg.ObjectivesByAction[action.ActionID] = contractObjectiveIDs(action.Objectives)
+	}
+	for _, action := range loaded.ActionSet.AdaptiveActions {
+		cfg.ObjectivesByAction[action.ActionID] = contractObjectiveIDs(action.Objectives)
+	}
+	return cfg, nil
+}
+
+func contractObjectiveIDs(objectiveIDs []lessonv2.ObjectiveID) []progress.ObjectiveID {
+	converted := make([]progress.ObjectiveID, 0, len(objectiveIDs))
+	for _, objectiveID := range objectiveIDs {
+		converted = append(converted, progress.ObjectiveID(objectiveID))
+	}
+	return converted
+}
+
 func validateV2Mastery(mastery lessonv2.Mastery) error {
 	if mastery.Rule == "" {
 		return fmt.Errorf("mastery rule is required")
@@ -81,9 +110,9 @@ func validateV2Mastery(mastery lessonv2.Mastery) error {
 	if !v2RuleNamePattern.MatchString(string(mastery.Rule)) {
 		return fmt.Errorf("mastery rule %q has an invalid name", mastery.Rule)
 	}
-	expectedEvidence, documented := documentedV2MasteryRules[mastery.Rule]
+	expectedEvidence, documented := progress.EvidenceRequirementForRule(mastery.Rule)
 	if !documented {
-		return fmt.Errorf("mastery rule %q is not documented", mastery.Rule)
+		return fmt.Errorf("mastery rule %q has no detector", mastery.Rule)
 	}
 	if mastery.EvidenceRequirement == "" {
 		return fmt.Errorf("evidence requirement is required")

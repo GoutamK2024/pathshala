@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"pathshala/backend/internal/adaptation"
 	"pathshala/backend/internal/equation"
@@ -44,18 +45,30 @@ type ServerConfig struct {
 	ActionSetV2Fixture string
 }
 
+type evaluationContext struct {
+	SourceActionID   string
+	SourceEventID    string
+	SelectedActionID string
+	ObjectiveIDs     []progress.ObjectiveID
+}
+
 type Server struct {
-	schemas       *SchemaValidator
-	processor     *teaching.Processor
-	engine        *whiteboard.Engine
-	evaluator     evaluation.Evaluator
-	selector      *adaptation.Selector
-	progress      *progress.Tracker
-	lesson        teaching.LessonSpec
-	lessonV2      *lessonv2.LoadedLesson
-	normalActions *resolution.NormalResolver
-	initialState  whiteboard.State
-	demoAction    json.RawMessage
+	schemas                 *SchemaValidator
+	processor               *teaching.Processor
+	engine                  *whiteboard.Engine
+	evaluator               evaluation.Evaluator
+	selector                *adaptation.Selector
+	progress                *progress.Tracker
+	lesson                  teaching.LessonSpec
+	lessonV2                *lessonv2.LoadedLesson
+	normalActions           *resolution.NormalResolver
+	initialState            whiteboard.State
+	demoAction              json.RawMessage
+	contextMu               sync.Mutex
+	pendingContextsByAction map[string]string
+	evaluationContexts      map[string]evaluationContext
+	contextByResponse       map[string]string
+	nextContextID           uint64
 }
 
 func DefaultServerConfig(contractsDir string) ServerConfig {
@@ -165,11 +178,11 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	actionIDs := append(normalActions.ActionIDs(), selector.ActionIDs()...)
-	if err := progress.ValidateMappings(lesson, actionIDs); err != nil {
+	trackerConfig, err := newProgressConfig(lesson, lessonV2)
+	if err != nil {
 		return nil, err
 	}
-	tracker, err := progress.NewTracker(lesson)
+	tracker, err := progress.NewTracker(trackerConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -183,17 +196,20 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	}
 
 	return &Server{
-		schemas:       schemas,
-		processor:     processor,
-		engine:        engine,
-		evaluator:     evaluation.DeterministicBalanceEvaluator{},
-		selector:      selector,
-		progress:      tracker,
-		lesson:        lesson,
-		lessonV2:      lessonV2,
-		normalActions: normalActions,
-		initialState:  initialState,
-		demoAction:    demoAction,
+		schemas:                 schemas,
+		processor:               processor,
+		engine:                  engine,
+		evaluator:               evaluation.DeterministicBalanceEvaluator{},
+		selector:                selector,
+		progress:                tracker,
+		lesson:                  lesson,
+		lessonV2:                lessonV2,
+		normalActions:           normalActions,
+		initialState:            initialState,
+		demoAction:              demoAction,
+		pendingContextsByAction: make(map[string]string),
+		evaluationContexts:      make(map[string]evaluationContext),
+		contextByResponse:       make(map[string]string),
 	}, nil
 }
 
@@ -248,6 +264,7 @@ func (s *Server) resetBoard(w http.ResponseWriter) {
 	}
 	s.processor.Reset()
 	s.progress.Reset()
+	s.resetEvaluationContexts()
 	writeJSON(w, http.StatusOK, s.engine.Snapshot())
 }
 
@@ -354,7 +371,8 @@ func (s *Server) submitEvent(w http.ResponseWriter, r *http.Request) {
 	if event.Type == teaching.EventStudentResponse {
 		question, _ := s.processor.InteractionPrompt(event.ActionID)
 		evaluated := s.evaluator.Evaluate(event.ActionID, question, event.Response)
-		s.progress.RecordResponse(event.ActionID, event.EventID, event.Response, evaluated)
+		objectiveIDs := mergeObjectiveIDs(s.progress.ObjectivesForAction(event.ActionID), s.bindEvaluationContext(event.ActionID, event.EventID))
+		s.progress.RecordResponseForObjectives(event.ActionID, event.EventID, event.Response, evaluated, objectiveIDs)
 	}
 	writeJSON(w, http.StatusOK, eventResponse{
 		EventID:         result.EventID,
@@ -404,6 +422,12 @@ func (s *Server) adaptiveAction(w http.ResponseWriter, _ *http.Request, actionID
 		writeError(w, statusForError(err), err)
 		return
 	}
+	sourceEvent, ok := s.processor.AcceptedResponse(actionID)
+	if !ok {
+		err := fmt.Errorf("%w: %q", teaching.ErrResponseNotAvailable, actionID)
+		writeError(w, statusForError(err), err)
+		return
+	}
 	action, err := s.selector.Select(evaluated.Decision)
 	if err != nil {
 		writeError(w, statusForError(err), err)
@@ -414,6 +438,7 @@ func (s *Server) adaptiveAction(w http.ResponseWriter, _ *http.Request, actionID
 		writeError(w, statusForError(err), err)
 		return
 	}
+	s.setPendingEvaluationContext(actionID, sourceEvent.EventID, action.ActionID, s.progress.ObjectivesForAction(actionID))
 	s.progress.MarkActionApplied(action.ActionID)
 	writeJSON(w, http.StatusOK, adaptiveResponse{
 		Evaluation:      evaluated.Result,
@@ -423,6 +448,79 @@ func (s *Server) adaptiveAction(w http.ResponseWriter, _ *http.Request, actionID
 		Execution:       execution,
 		State:           state,
 	})
+}
+
+func mergeObjectiveIDs(groups ...[]progress.ObjectiveID) []progress.ObjectiveID {
+	seen := make(map[progress.ObjectiveID]struct{})
+	merged := make([]progress.ObjectiveID, 0)
+	for _, group := range groups {
+		for _, objectiveID := range group {
+			if _, ok := seen[objectiveID]; ok {
+				continue
+			}
+			seen[objectiveID] = struct{}{}
+			merged = append(merged, objectiveID)
+		}
+	}
+	return merged
+}
+
+func (s *Server) setPendingEvaluationContext(sourceActionID, sourceEventID, selectedActionID string, objectiveIDs []progress.ObjectiveID) {
+	s.contextMu.Lock()
+	defer s.contextMu.Unlock()
+
+	for _, contextID := range s.pendingContextsByAction {
+		delete(s.evaluationContexts, contextID)
+	}
+	s.pendingContextsByAction = make(map[string]string)
+
+	s.nextContextID++
+	contextID := fmt.Sprintf("evaluation-context-%d", s.nextContextID)
+	s.evaluationContexts[contextID] = evaluationContext{
+		SourceActionID:   sourceActionID,
+		SourceEventID:    sourceEventID,
+		SelectedActionID: selectedActionID,
+		ObjectiveIDs:     append([]progress.ObjectiveID{}, objectiveIDs...),
+	}
+	s.pendingContextsByAction[selectedActionID] = contextID
+}
+
+func (s *Server) bindEvaluationContext(actionID, eventID string) []progress.ObjectiveID {
+	responseKey := actionID + "|" + eventID
+
+	s.contextMu.Lock()
+	defer s.contextMu.Unlock()
+
+	if contextID, ok := s.contextByResponse[responseKey]; ok {
+		context, ok := s.evaluationContexts[contextID]
+		if !ok || context.SelectedActionID != actionID {
+			return nil
+		}
+		return append([]progress.ObjectiveID{}, context.ObjectiveIDs...)
+	}
+
+	contextID, ok := s.pendingContextsByAction[actionID]
+	if !ok {
+		return nil
+	}
+	context, ok := s.evaluationContexts[contextID]
+	if !ok || context.SelectedActionID != actionID {
+		delete(s.pendingContextsByAction, actionID)
+		return nil
+	}
+	s.contextByResponse[responseKey] = contextID
+	delete(s.pendingContextsByAction, actionID)
+	return append([]progress.ObjectiveID{}, context.ObjectiveIDs...)
+}
+
+func (s *Server) resetEvaluationContexts() {
+	s.contextMu.Lock()
+	defer s.contextMu.Unlock()
+
+	s.pendingContextsByAction = make(map[string]string)
+	s.evaluationContexts = make(map[string]evaluationContext)
+	s.contextByResponse = make(map[string]string)
+	s.nextContextID = 0
 }
 
 func (s *Server) checkSolution(w http.ResponseWriter, r *http.Request) {

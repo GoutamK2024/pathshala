@@ -579,8 +579,10 @@ func TestAdaptivePathsForAllDecisions(t *testing.T) {
 		teacherCue            string
 		equalityAfterInitial  progress.ObjectiveStatus
 		balanceAfterInitial   progress.ObjectiveStatus
+		solveAfterAdaptive    progress.ObjectiveStatus
 		equalityAfterFollowUp progress.ObjectiveStatus
 		balanceAfterFollowUp  progress.ObjectiveStatus
+		solveAfterFollowUp    progress.ObjectiveStatus
 	}{
 		{
 			name:                  "understood proceeds",
@@ -591,8 +593,10 @@ func TestAdaptivePathsForAllDecisions(t *testing.T) {
 			teacherCue:            "Try a closely related equation",
 			equalityAfterInitial:  progress.StatusInProgress,
 			balanceAfterInitial:   progress.StatusDemonstrated,
+			solveAfterAdaptive:    progress.StatusInProgress,
 			equalityAfterFollowUp: progress.StatusDemonstrated,
 			balanceAfterFollowUp:  progress.StatusDemonstrated,
+			solveAfterFollowUp:    progress.StatusInProgress,
 		},
 		{
 			name:                  "partial clarifies",
@@ -603,8 +607,10 @@ func TestAdaptivePathsForAllDecisions(t *testing.T) {
 			teacherCue:            "Think of the equals sign as a balance",
 			equalityAfterInitial:  progress.StatusInProgress,
 			balanceAfterInitial:   progress.StatusInProgress,
+			solveAfterAdaptive:    progress.StatusNotStarted,
 			equalityAfterFollowUp: progress.StatusDemonstrated,
 			balanceAfterFollowUp:  progress.StatusDemonstrated,
+			solveAfterFollowUp:    progress.StatusNotStarted,
 		},
 		{
 			name:                  "misconception remediates",
@@ -615,8 +621,10 @@ func TestAdaptivePathsForAllDecisions(t *testing.T) {
 			teacherCue:            "balance scale",
 			equalityAfterInitial:  progress.StatusInProgress,
 			balanceAfterInitial:   progress.StatusInProgress,
+			solveAfterAdaptive:    progress.StatusNotStarted,
 			equalityAfterFollowUp: progress.StatusDemonstrated,
 			balanceAfterFollowUp:  progress.StatusInProgress,
+			solveAfterFollowUp:    progress.StatusNotStarted,
 		},
 		{
 			name:                  "inconclusive asks follow up",
@@ -627,8 +635,10 @@ func TestAdaptivePathsForAllDecisions(t *testing.T) {
 			teacherCue:            "restate your thinking",
 			equalityAfterInitial:  progress.StatusInProgress,
 			balanceAfterInitial:   progress.StatusInProgress,
+			solveAfterAdaptive:    progress.StatusNotStarted,
 			equalityAfterFollowUp: progress.StatusInProgress,
 			balanceAfterFollowUp:  progress.StatusDemonstrated,
+			solveAfterFollowUp:    progress.StatusNotStarted,
 		},
 	}
 
@@ -697,6 +707,10 @@ func TestAdaptivePathsForAllDecisions(t *testing.T) {
 			if !strings.Contains(adaptive.Execution.TeacherMessage, tc.teacherCue) {
 				t.Fatalf("teacher message %q missing cue %q", adaptive.Execution.TeacherMessage, tc.teacherCue)
 			}
+			adaptiveProgress := progressSnapshot(t, handler)
+			if got := objectiveStatus(t, adaptiveProgress, progress.ObjectiveSolve); got != tc.solveAfterAdaptive {
+				t.Fatalf("solve status after adaptive action = %s, want %s", got, tc.solveAfterAdaptive)
+			}
 
 			afterEvent, ok := server.processor.AcceptedResponse(initialActionID)
 			if !ok || afterEvent != beforeEvent {
@@ -725,8 +739,8 @@ func TestAdaptivePathsForAllDecisions(t *testing.T) {
 			if got := objectiveStatus(t, followUpProgress, progress.ObjectiveBalance); got != tc.balanceAfterFollowUp {
 				t.Fatalf("balance status after follow-up = %s, want %s", got, tc.balanceAfterFollowUp)
 			}
-			if got := objectiveStatus(t, followUpProgress, progress.ObjectiveSolve); got != progress.StatusNotStarted {
-				t.Fatalf("solve status after follow-up = %s", got)
+			if got := objectiveStatus(t, followUpProgress, progress.ObjectiveSolve); got != tc.solveAfterFollowUp {
+				t.Fatalf("solve status after follow-up = %s, want %s", got, tc.solveAfterFollowUp)
 			}
 			if got := objectiveStatus(t, followUpProgress, progress.ObjectiveJustify); got != progress.StatusNotStarted {
 				t.Fatalf("justify status after follow-up = %s", got)

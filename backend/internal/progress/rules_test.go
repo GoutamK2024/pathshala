@@ -4,12 +4,41 @@ import (
 	"testing"
 
 	"pathshala/backend/internal/evaluation"
+	"pathshala/backend/internal/lessonv2"
 )
+
+func detectWithRule(rule lessonv2.MasteryRule, response string, result evaluation.Result, solution int) (string, bool) {
+	detector, ok := masteryDetectors[rule]
+	if !ok {
+		return "", false
+	}
+	return detector.detect(response, result, solution)
+}
+
+func TestMasteryRegistryCoversDocumentedRules(t *testing.T) {
+	want := map[lessonv2.MasteryRule]lessonv2.EvidenceRequirement{
+		lessonv2.MasteryRuleEqualitySameValue:    lessonv2.EvidenceSameValueExplanation,
+		lessonv2.MasteryRuleSameOperationBalance: lessonv2.EvidenceSameOperationExplanation,
+		lessonv2.MasteryRuleNumericSolution:      lessonv2.EvidenceNumericSolution,
+		lessonv2.MasteryRuleSubstitutionCheck:    lessonv2.EvidenceSubstitutionVerification,
+	}
+	if len(masteryDetectors) != len(want) {
+		t.Fatalf("registry size = %d, want %d", len(masteryDetectors), len(want))
+	}
+	for rule, evidenceRequirement := range want {
+		detector, ok := masteryDetectors[rule]
+		if !ok {
+			t.Fatalf("missing detector for %q", rule)
+		}
+		if detector.evidenceRequirement != evidenceRequirement {
+			t.Fatalf("%q evidence requirement = %q, want %q", rule, detector.evidenceRequirement, evidenceRequirement)
+		}
+	}
+}
 
 func TestEqualityAndBalanceEvidenceAreIndependent(t *testing.T) {
 	tests := []struct {
 		name     string
-		actionID string
 		response string
 		outcome  evaluation.Outcome
 		equality bool
@@ -17,7 +46,6 @@ func TestEqualityAndBalanceEvidenceAreIndependent(t *testing.T) {
 	}{
 		{
 			name:     "equality only",
-			actionID: Step1ActionID,
 			response: "Both sides have the same value.",
 			outcome:  evaluation.OutcomeInconclusive,
 			equality: true,
@@ -25,7 +53,6 @@ func TestEqualityAndBalanceEvidenceAreIndependent(t *testing.T) {
 		},
 		{
 			name:     "balance only",
-			actionID: Step1ActionID,
 			response: "Subtracting 5 from both sides keeps them equal.",
 			outcome:  evaluation.OutcomeUnderstood,
 			equality: false,
@@ -33,7 +60,6 @@ func TestEqualityAndBalanceEvidenceAreIndependent(t *testing.T) {
 		},
 		{
 			name:     "both concepts",
-			actionID: Step1ActionID,
 			response: "Both sides have the same value, and subtracting 5 from both sides keeps them equal.",
 			outcome:  evaluation.OutcomeInconclusive,
 			equality: true,
@@ -41,7 +67,6 @@ func TestEqualityAndBalanceEvidenceAreIndependent(t *testing.T) {
 		},
 		{
 			name:     "generic understood result does not imply equality",
-			actionID: Step1ActionID,
 			response: "Both sides change by the same amount.",
 			outcome:  evaluation.OutcomeUnderstood,
 			equality: false,
@@ -52,8 +77,8 @@ func TestEqualityAndBalanceEvidenceAreIndependent(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			result := evaluation.Result{Outcome: tc.outcome, Evaluator: evaluation.EvaluatorID}
-			_, equality := evidenceForObjective(ObjectiveEquality, tc.actionID, tc.response, result, 7)
-			_, balance := evidenceForObjective(ObjectiveBalance, tc.actionID, tc.response, result, 7)
+			_, equality := detectWithRule(lessonv2.MasteryRuleEqualitySameValue, tc.response, result, 7)
+			_, balance := detectWithRule(lessonv2.MasteryRuleSameOperationBalance, tc.response, result, 7)
 			if equality != tc.equality {
 				t.Fatalf("equality = %v, want %v", equality, tc.equality)
 			}
@@ -64,15 +89,45 @@ func TestEqualityAndBalanceEvidenceAreIndependent(t *testing.T) {
 	}
 }
 
-func TestNumericAnswerOnlyDemonstratesSolveObjective(t *testing.T) {
+func TestNumericAnswerOnlyDemonstratesSolveRule(t *testing.T) {
 	result := evaluation.Result{}
-	for _, objectiveID := range []ObjectiveID{ObjectiveEquality, ObjectiveBalance, ObjectiveJustify} {
-		if _, ok := evidenceForObjective(objectiveID, SolveActionID, "7", result, 7); ok {
-			t.Fatalf("numeric answer demonstrated %s", objectiveID)
+	for _, rule := range []lessonv2.MasteryRule{
+		lessonv2.MasteryRuleEqualitySameValue,
+		lessonv2.MasteryRuleSameOperationBalance,
+		lessonv2.MasteryRuleSubstitutionCheck,
+	} {
+		if _, ok := detectWithRule(rule, "7", result, 7); ok {
+			t.Fatalf("numeric answer demonstrated rule %q", rule)
 		}
 	}
-	if _, ok := evidenceForObjective(ObjectiveSolve, SolveActionID, "7", result, 7); !ok {
-		t.Fatal("numeric answer did not demonstrate objective solve")
+	if _, ok := detectWithRule(lessonv2.MasteryRuleNumericSolution, "7", result, 7); !ok {
+		t.Fatal("numeric answer did not demonstrate numeric_solution")
+	}
+}
+
+func TestDetectorsDoNotDependOnActionID(t *testing.T) {
+	result := evaluation.Result{}
+	for _, actionID := range []string{"any-action", "lesson-01-step-03", "lesson-01-adaptive-follow-up"} {
+		tracker, err := NewTracker(Config{
+			LessonID: "lesson",
+			Solution: 7,
+			Objectives: []ObjectiveDefinition{{
+				ID:                  ObjectiveSolve,
+				Text:                "Solve the equation.",
+				MasteryRule:         lessonv2.MasteryRuleNumericSolution,
+				EvidenceRequirement: lessonv2.EvidenceNumericSolution,
+			}},
+			ObjectivesByAction: map[string][]ObjectiveID{
+				actionID: {ObjectiveSolve},
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewTracker: %v", err)
+		}
+		tracker.RecordResponse(actionID, "event-1", "7", result)
+		if statusFor(t, tracker.Snapshot(), ObjectiveSolve) != StatusDemonstrated {
+			t.Fatalf("action %q did not demonstrate solve", actionID)
+		}
 	}
 }
 

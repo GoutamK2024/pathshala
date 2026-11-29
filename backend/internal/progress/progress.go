@@ -5,7 +5,7 @@ import (
 	"sync"
 
 	"pathshala/backend/internal/evaluation"
-	"pathshala/backend/internal/teaching"
+	"pathshala/backend/internal/lessonv2"
 )
 
 type ObjectiveID string
@@ -40,73 +40,92 @@ type Progress struct {
 	Completed  bool        `json:"completed"`
 }
 
-type Tracker struct {
-	mu           sync.Mutex
-	lessonID     string
-	solution     int
-	definitions  []Objective
-	index        map[ObjectiveID]int
-	evidenceKeys map[string]struct{}
+type ObjectiveDefinition struct {
+	ID                  ObjectiveID
+	Text                string
+	MasteryRule         lessonv2.MasteryRule
+	EvidenceRequirement lessonv2.EvidenceRequirement
 }
 
-func NewTracker(lesson teaching.LessonSpec) (*Tracker, error) {
-	solution, err := lesson.InitialEquation.Solution()
-	if err != nil {
-		return nil, fmt.Errorf("lesson solution: %w", err)
+type Config struct {
+	LessonID           string
+	Solution           int
+	Objectives         []ObjectiveDefinition
+	ObjectivesByAction map[string][]ObjectiveID
+}
+
+type objectiveState struct {
+	Objective
+	rule lessonv2.MasteryRule
+}
+
+type Tracker struct {
+	mu                 sync.Mutex
+	lessonID           string
+	solution           int
+	definitions        []objectiveState
+	index              map[ObjectiveID]int
+	objectivesByAction map[string][]ObjectiveID
+	evidenceKeys       map[string]struct{}
+}
+
+func NewTracker(cfg Config) (*Tracker, error) {
+	if err := validateConfig(cfg); err != nil {
+		return nil, err
 	}
 
 	tracker := &Tracker{
-		lessonID:     lesson.LessonID,
-		solution:     solution,
-		index:        make(map[ObjectiveID]int, len(lesson.LearningObjectives)),
-		evidenceKeys: make(map[string]struct{}),
+		lessonID:           cfg.LessonID,
+		solution:           cfg.Solution,
+		index:              make(map[ObjectiveID]int, len(cfg.Objectives)),
+		objectivesByAction: make(map[string][]ObjectiveID, len(cfg.ObjectivesByAction)),
+		evidenceKeys:       make(map[string]struct{}),
 	}
-	for _, objective := range lesson.LearningObjectives {
-		id := ObjectiveID(objective.ID)
-		if _, ok := tracker.index[id]; ok {
-			return nil, fmt.Errorf("duplicate objective id %q", objective.ID)
-		}
-		tracker.index[id] = len(tracker.definitions)
-		tracker.definitions = append(tracker.definitions, Objective{
-			ID:       id,
-			Text:     objective.Text,
-			Status:   StatusNotStarted,
-			Evidence: []Evidence{},
+	for _, definition := range cfg.Objectives {
+		tracker.index[definition.ID] = len(tracker.definitions)
+		tracker.definitions = append(tracker.definitions, objectiveState{
+			Objective: Objective{
+				ID:       definition.ID,
+				Text:     definition.Text,
+				Status:   StatusNotStarted,
+				Evidence: []Evidence{},
+			},
+			rule: definition.MasteryRule,
 		})
+	}
+	for actionID, objectiveIDs := range cfg.ObjectivesByAction {
+		copied := append([]ObjectiveID{}, objectiveIDs...)
+		tracker.objectivesByAction[actionID] = copied
 	}
 	return tracker, nil
 }
 
-func ValidateMappings(lesson teaching.LessonSpec, actionIDs []string) error {
-	lessonObjectives := make(map[ObjectiveID]struct{}, len(lesson.LearningObjectives))
-	for _, objective := range lesson.LearningObjectives {
-		lessonObjectives[ObjectiveID(objective.ID)] = struct{}{}
-	}
-	for _, objectiveID := range MappedObjectiveIDs() {
-		if _, ok := lessonObjectives[objectiveID]; !ok {
-			return fmt.Errorf("mapped objective %q is missing from lesson", objectiveID)
+func validateConfig(cfg Config) error {
+	knownObjectives := make(map[ObjectiveID]struct{}, len(cfg.Objectives))
+	for _, definition := range cfg.Objectives {
+		if definition.ID == "" {
+			return fmt.Errorf("objective id is required")
 		}
+		if _, ok := knownObjectives[definition.ID]; ok {
+			return fmt.Errorf("duplicate objective id %q", definition.ID)
+		}
+		detector, ok := masteryDetectors[definition.MasteryRule]
+		if !ok {
+			return fmt.Errorf("objective %q has unsupported mastery rule %q", definition.ID, definition.MasteryRule)
+		}
+		if definition.EvidenceRequirement != detector.evidenceRequirement {
+			return fmt.Errorf("objective %q rule %q requires evidence %q, got %q", definition.ID, definition.MasteryRule, detector.evidenceRequirement, definition.EvidenceRequirement)
+		}
+		knownObjectives[definition.ID] = struct{}{}
 	}
-	for objectiveID := range lessonObjectives {
-		found := false
-		for _, mapped := range MappedObjectiveIDs() {
-			if mapped == objectiveID {
-				found = true
-				break
+	for actionID, objectiveIDs := range cfg.ObjectivesByAction {
+		if actionID == "" {
+			return fmt.Errorf("action id is required")
+		}
+		for _, objectiveID := range objectiveIDs {
+			if _, ok := knownObjectives[objectiveID]; !ok {
+				return fmt.Errorf("action %q references unknown objective %q", actionID, objectiveID)
 			}
-		}
-		if !found {
-			return fmt.Errorf("lesson objective %q has no progress mapping", objectiveID)
-		}
-	}
-
-	knownActions := make(map[string]struct{}, len(actionIDs))
-	for _, actionID := range actionIDs {
-		knownActions[actionID] = struct{}{}
-	}
-	for _, actionID := range MappedActionIDs() {
-		if _, ok := knownActions[actionID]; !ok {
-			return fmt.Errorf("mapped action %q is not in lesson", actionID)
 		}
 	}
 	return nil
@@ -125,7 +144,7 @@ func (t *Tracker) Reset() {
 func (t *Tracker) MarkActionApplied(actionID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for _, objectiveID := range objectivesForAction(actionID) {
+	for _, objectiveID := range uniqueObjectiveIDs(t.objectivesByAction[actionID]) {
 		index, ok := t.index[objectiveID]
 		if !ok || t.definitions[index].Status != StatusNotStarted {
 			continue
@@ -134,16 +153,34 @@ func (t *Tracker) MarkActionApplied(actionID string) {
 	}
 }
 
+func (t *Tracker) ObjectivesForAction(actionID string) []ObjectiveID {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return uniqueObjectiveIDs(t.objectivesByAction[actionID])
+}
+
 func (t *Tracker) RecordResponse(actionID, eventID, response string, result evaluation.Result) {
+	t.recordResponse(actionID, eventID, response, result, t.objectivesByAction[actionID])
+}
+
+func (t *Tracker) RecordResponseForObjectives(actionID, eventID, response string, result evaluation.Result, objectiveIDs []ObjectiveID) {
+	t.recordResponse(actionID, eventID, response, result, objectiveIDs)
+}
+
+func (t *Tracker) recordResponse(actionID, eventID, response string, result evaluation.Result, objectiveIDs []ObjectiveID) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	for _, objectiveID := range objectivesForAction(actionID) {
+	for _, objectiveID := range uniqueObjectiveIDs(objectiveIDs) {
 		index, ok := t.index[objectiveID]
 		if !ok {
 			continue
 		}
-		detail, demonstrated := evidenceForObjective(objectiveID, actionID, response, result, t.solution)
+		detector, ok := masteryDetectors[t.definitions[index].rule]
+		if !ok {
+			continue
+		}
+		detail, demonstrated := detector.detect(response, result, t.solution)
 		if !demonstrated {
 			if t.definitions[index].Status == StatusNotStarted {
 				t.definitions[index].Status = StatusInProgress
@@ -195,4 +232,17 @@ func (t *Tracker) Snapshot() Progress {
 		Objectives: objectives,
 		Completed:  completed,
 	}
+}
+
+func uniqueObjectiveIDs(objectiveIDs []ObjectiveID) []ObjectiveID {
+	seen := make(map[ObjectiveID]struct{}, len(objectiveIDs))
+	unique := make([]ObjectiveID, 0, len(objectiveIDs))
+	for _, objectiveID := range objectiveIDs {
+		if _, ok := seen[objectiveID]; ok {
+			continue
+		}
+		seen[objectiveID] = struct{}{}
+		unique = append(unique, objectiveID)
+	}
+	return unique
 }

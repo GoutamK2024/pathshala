@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"pathshala/backend/internal/evaluation"
+	"pathshala/backend/internal/lessonv2"
 	"pathshala/backend/internal/resolution"
 	"pathshala/backend/internal/teaching"
 )
@@ -128,5 +130,121 @@ func TestActionSetDrivenResolutionEndToEnd(t *testing.T) {
 	completed := request(t, handler, http.MethodGet, pathNextAction, "")
 	if completed.Code != http.StatusNotFound {
 		t.Fatalf("GET next after completion: %d %s", completed.Code, completed.Body.String())
+	}
+}
+
+func TestAdaptiveMappingsMatchActionSetAndAllowEmptyObjectives(t *testing.T) {
+	server := newTestServer(t)
+
+	foundAskFollowUp := false
+	for _, association := range server.lessonV2.ActionSet.AdaptiveActions {
+		if association.Decision == lessonv2.DecisionAskFollowUp {
+			foundAskFollowUp = true
+			if len(association.Objectives) != 0 {
+				t.Fatalf("ask_follow_up objectives = %v, want empty", association.Objectives)
+			}
+		}
+	}
+	if !foundAskFollowUp {
+		t.Fatal("Action Set has no ask_follow_up association")
+	}
+
+	for decision, want := range server.lessonV2.AdaptiveActions {
+		got, err := server.selector.Select(evaluation.Decision(decision))
+		if err != nil {
+			t.Fatalf("Select(%q): %v", decision, err)
+		}
+		if !sameTeachingAction(got, want) {
+			t.Fatalf("selector action %+v does not match Action Set action %+v", got, want)
+		}
+	}
+}
+
+func TestActionApplicationRejectsStaleVersionAfterAdvance(t *testing.T) {
+	handler := newTestServer(t).Handler()
+	first := request(t, handler, http.MethodGet, pathNextAction, "")
+	if first.Code != http.StatusOK {
+		t.Fatalf("GET first action: %d %s", first.Code, first.Body.String())
+	}
+	if applied := request(t, handler, http.MethodPost, pathActions, first.Body.String()); applied.Code != http.StatusOK {
+		t.Fatalf("apply first action: %d %s", applied.Code, applied.Body.String())
+	}
+	if submitted := eventRequest(t, handler, "event-stale-api", "lesson-01-step-01", teaching.EventStudentResponse, "Subtracting 5 from both sides keeps the equation balanced because both sides change by the same amount."); submitted.Code != http.StatusOK {
+		t.Fatalf("submit first response: %d %s", submitted.Code, submitted.Body.String())
+	}
+	adaptive := request(t, handler, http.MethodPost, adaptivePath("lesson-01-step-01"), "")
+	if adaptive.Code != http.StatusOK {
+		t.Fatalf("apply adaptive action: %d %s", adaptive.Code, adaptive.Body.String())
+	}
+	var adaptiveResult adaptiveResponse
+	if err := json.Unmarshal(adaptive.Body.Bytes(), &adaptiveResult); err != nil {
+		t.Fatalf("decode adaptive response: %v", err)
+	}
+	if submitted := eventRequest(t, handler, "event-stale-api-adaptive", adaptiveResult.Action.ActionID, teaching.EventStudentResponse, "Both sides have the same value."); submitted.Code != http.StatusOK {
+		t.Fatalf("submit adaptive response: %d %s", submitted.Code, submitted.Body.String())
+	}
+
+	next := request(t, handler, http.MethodGet, pathNextAction, "")
+	if next.Code != http.StatusOK {
+		t.Fatalf("GET next action: %d %s", next.Code, next.Body.String())
+	}
+	stale := mutateV2Document(t, next.Body.Bytes(), func(doc map[string]interface{}) {
+		doc["expected_presentation_version"] = float64(1)
+	})
+	if rejected := request(t, handler, http.MethodPost, pathActions, string(stale)); rejected.Code != http.StatusConflict {
+		t.Fatalf("apply stale action: %d %s", rejected.Code, rejected.Body.String())
+	}
+	if applied := request(t, handler, http.MethodPost, pathActions, next.Body.String()); applied.Code != http.StatusOK {
+		t.Fatalf("apply current action after stale rejection: %d %s", applied.Code, applied.Body.String())
+	}
+}
+
+func TestIdempotentReplaysDoNotChangeProgress(t *testing.T) {
+	handler := newTestServer(t).Handler()
+	first := request(t, handler, http.MethodGet, pathNextAction, "")
+	if first.Code != http.StatusOK {
+		t.Fatalf("GET first action: %d %s", first.Code, first.Body.String())
+	}
+	if applied := request(t, handler, http.MethodPost, pathActions, first.Body.String()); applied.Code != http.StatusOK {
+		t.Fatalf("apply first action: %d %s", applied.Code, applied.Body.String())
+	}
+	afterApply := progressSnapshot(t, handler)
+
+	replay := request(t, handler, http.MethodPost, pathActions, first.Body.String())
+	if replay.Code != http.StatusOK {
+		t.Fatalf("replay first action: %d %s", replay.Code, replay.Body.String())
+	}
+	var replayed actionResponse
+	if err := json.Unmarshal(replay.Body.Bytes(), &replayed); err != nil {
+		t.Fatalf("decode replay response: %v", err)
+	}
+	if !replayed.Execution.Idempotent || replayed.Execution.Applied {
+		t.Fatalf("unexpected replay result: %+v", replayed.Execution)
+	}
+	afterApplyReplay := progressSnapshot(t, handler)
+	if !reflect.DeepEqual(afterApply, afterApplyReplay) {
+		t.Fatalf("action replay changed progress: %+v != %+v", afterApply, afterApplyReplay)
+	}
+
+	eventBody := eventRequest(t, handler, "event-progress-replay", "lesson-01-step-01", teaching.EventStudentResponse, "Both sides changed equally.")
+	if eventBody.Code != http.StatusOK {
+		t.Fatalf("submit event: %d %s", eventBody.Code, eventBody.Body.String())
+	}
+	afterEvent := progressSnapshot(t, handler)
+
+	eventReplay := eventRequest(t, handler, "event-progress-replay", "lesson-01-step-01", teaching.EventStudentResponse, "Both sides changed equally.")
+	if eventReplay.Code != http.StatusOK {
+		t.Fatalf("replay event: %d %s", eventReplay.Code, eventReplay.Body.String())
+	}
+	var eventResult teaching.EventResult
+	if err := json.Unmarshal(eventReplay.Body.Bytes(), &eventResult); err != nil {
+		t.Fatalf("decode event replay: %v", err)
+	}
+	if !eventResult.Idempotent || eventResult.Applied {
+		t.Fatalf("unexpected event replay result: %+v", eventResult)
+	}
+	afterEventReplay := progressSnapshot(t, handler)
+	if !reflect.DeepEqual(afterEvent, afterEventReplay) {
+		t.Fatalf("event replay changed progress: %+v != %+v", afterEvent, afterEventReplay)
 	}
 }

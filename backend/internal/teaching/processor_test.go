@@ -142,6 +142,23 @@ func TestProcessAppliesNextActionAfterCompletion(t *testing.T) {
 	}
 }
 
+func TestProcessRejectsStaleVersionAfterAdvance(t *testing.T) {
+	processor := newTestProcessor(t)
+	first := demoAction(t)
+	if _, _, err := processor.Process(first); err != nil {
+		t.Fatalf("Process first action: %v", err)
+	}
+	event := testEvent("event-stale-version", first.ActionID, EventStudentResponse, "Both sides changed equally.")
+	if _, err := processor.SubmitEvent(event); err != nil {
+		t.Fatalf("SubmitEvent: %v", err)
+	}
+
+	stale := nextAction(first, "lesson-01-step-02", 2, 0, whiteboard.Command{Type: whiteboard.CommandClear})
+	if _, _, err := processor.Process(stale); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("expected ErrVersionConflict after advance, got %v", err)
+	}
+}
+
 func TestSubmitEventValidStudentResponse(t *testing.T) {
 	processor := newTestProcessor(t)
 	action := demoAction(t)

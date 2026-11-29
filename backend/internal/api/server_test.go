@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"pathshala/backend/internal/evaluation"
+	"pathshala/backend/internal/lessonv2"
 	"pathshala/backend/internal/progress"
 	"pathshala/backend/internal/teaching"
 	"pathshala/backend/internal/whiteboard"
@@ -679,6 +680,13 @@ func TestAdaptivePathsForAllDecisions(t *testing.T) {
 			}
 			if adaptive.Action.ActionID != tc.actionID {
 				t.Fatalf("action_id = %q, want %q", adaptive.Action.ActionID, tc.actionID)
+			}
+			wantAction, ok := server.lessonV2.AdaptiveActions[lessonv2.Decision(tc.decision)]
+			if !ok {
+				t.Fatalf("missing Action Set action for decision %q", tc.decision)
+			}
+			if !sameTeachingAction(adaptive.Action, wantAction) {
+				t.Fatalf("adaptive action %+v does not match Action Set action %+v", adaptive.Action, wantAction)
 			}
 			if !adaptive.Execution.Applied || adaptive.Execution.Idempotent {
 				t.Fatalf("adaptive action was not applied: %+v", adaptive.Execution)

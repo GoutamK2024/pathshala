@@ -1274,4 +1274,13 @@ func TestEvaluationContextUsesTypedResponseKey(t *testing.T) {
 	if again := server.bindEvaluationContext("a", "b|c"); len(again) != 1 || again[0] != progress.ObjectiveSolve {
 		t.Fatalf("second context after collision = %v, want solve", again)
 	}
+	if _, ok := server.contextByResponse[evaluationResponseKey{actionID: "a|b", eventID: "c"}]; !ok {
+		t.Fatal("first typed response key was not bound")
+	}
+	if _, ok := server.contextByResponse[evaluationResponseKey{actionID: "a", eventID: "b|c"}]; !ok {
+		t.Fatal("second typed response key was not bound")
+	}
+	if len(server.contextByResponse) != 2 {
+		t.Fatalf("typed response key count = %d, want 2", len(server.contextByResponse))
+	}
 }

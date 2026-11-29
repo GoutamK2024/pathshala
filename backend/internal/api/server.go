@@ -79,7 +79,9 @@ type Server struct {
 	evaluationContexts      map[string]evaluationContext
 	contextByResponse       map[evaluationResponseKey]string
 	nextContextID           uint64
-	// Checkpoint hooks are test-only, run under lifecycleMu, and must never re-enter lifecycle-locked server methods.
+	// checkpoint is unexported and nil in production; it exists only for deterministic tests.
+	// Hooks may run while lifecycleMu is held, so they must not re-enter lifecycle-locked
+	// server methods or mutate production state.
 	checkpoint func(string)
 }
 

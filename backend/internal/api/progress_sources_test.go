@@ -8,6 +8,7 @@ import (
 	"pathshala/backend/internal/lessonv2"
 	"pathshala/backend/internal/progress"
 	"pathshala/backend/internal/teaching"
+	"pathshala/backend/internal/whiteboard"
 )
 
 func TestProgressFollowsActionSetObjectiveAssociations(t *testing.T) {
@@ -145,4 +146,145 @@ func evidenceForObjective(t *testing.T, snapshot progress.Progress, objectiveID 
 	}
 	t.Fatalf("objective %q not found", objectiveID)
 	return nil
+}
+
+func divergentAuthorityContracts(t *testing.T) string {
+	t.Helper()
+	contracts := copyV2ContractsForTest(t)
+	writeMutatedV2Fixture(t, contracts, "lesson-linear-equations.json", func(doc map[string]interface{}) {
+		doc["lesson_id"] = "v1-authoritative-lesson"
+		v2ObjectField(t, doc, "initial_equation")
+	})
+	writeMutatedV2Fixture(t, contracts, "lesson-linear-equations-v2.json", func(doc map[string]interface{}) {
+		doc["lesson_id"] = "v2-authoritative-lesson"
+		equation := v2ObjectField(t, doc, "initial_equation")
+		v2ObjectField(t, equation, "right")["constant"] = float64(14)
+	})
+	return contracts
+}
+
+func newDivergentAuthorityServer(t *testing.T, contracts string) *Server {
+	t.Helper()
+	server, err := NewServer(DefaultServerConfig(contracts))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	return server
+}
+
+func solveResponseStatus(t *testing.T, server *Server, response string) progress.ObjectiveStatus {
+	t.Helper()
+	handler := server.Handler()
+
+	firstRaw := request(t, handler, http.MethodGet, pathNextAction, "")
+	if firstRaw.Code != http.StatusOK {
+		t.Fatalf("GET first action: %d %s", firstRaw.Code, firstRaw.Body.String())
+	}
+	first := decodeTeachingAction(t, firstRaw.Body.Bytes())
+	if first.ActionID != "lesson-01-step-01" {
+		t.Fatalf("first action = %q, want lesson-01-step-01", first.ActionID)
+	}
+	if applied := request(t, handler, http.MethodPost, pathActions, firstRaw.Body.String()); applied.Code != http.StatusOK {
+		t.Fatalf("apply first action: %d %s", applied.Code, applied.Body.String())
+	}
+	stepOneResponse := "Subtracting 5 from both sides keeps the equation balanced because both sides change by the same amount."
+	if submitted := eventRequest(t, handler, "event-divergent-step-1", first.ActionID, teaching.EventStudentResponse, stepOneResponse); submitted.Code != http.StatusOK {
+		t.Fatalf("submit first response: %d %s", submitted.Code, submitted.Body.String())
+	}
+
+	adaptiveRaw := request(t, handler, http.MethodPost, adaptivePath(first.ActionID), "")
+	if adaptiveRaw.Code != http.StatusOK {
+		t.Fatalf("apply adaptive action: %d %s", adaptiveRaw.Code, adaptiveRaw.Body.String())
+	}
+	var adaptive adaptiveResponse
+	if err := json.Unmarshal(adaptiveRaw.Body.Bytes(), &adaptive); err != nil {
+		t.Fatalf("decode adaptive response: %v", err)
+	}
+	if adaptive.Action.ActionID != "lesson-01-adaptive-proceed" {
+		t.Fatalf("adaptive action = %q, want lesson-01-adaptive-proceed", adaptive.Action.ActionID)
+	}
+	if submitted := eventRequest(t, handler, "event-divergent-adaptive", adaptive.Action.ActionID, teaching.EventStudentResponse, "Both sides have the same value."); submitted.Code != http.StatusOK {
+		t.Fatalf("submit adaptive response: %d %s", submitted.Code, submitted.Body.String())
+	}
+
+	solveRaw := request(t, handler, http.MethodGet, pathNextAction, "")
+	if solveRaw.Code != http.StatusOK {
+		t.Fatalf("GET solve action: %d %s", solveRaw.Code, solveRaw.Body.String())
+	}
+	solve := decodeTeachingAction(t, solveRaw.Body.Bytes())
+	if solve.ActionID != "lesson-01-step-03" {
+		t.Fatalf("solve action = %q, want lesson-01-step-03", solve.ActionID)
+	}
+	if applied := request(t, handler, http.MethodPost, pathActions, solveRaw.Body.String()); applied.Code != http.StatusOK {
+		t.Fatalf("apply solve action: %d %s", applied.Code, applied.Body.String())
+	}
+	if submitted := eventRequest(t, handler, "event-divergent-solve", solve.ActionID, teaching.EventStudentResponse, response); submitted.Code != http.StatusOK {
+		t.Fatalf("submit solve response: %d %s", submitted.Code, submitted.Body.String())
+	}
+
+	snapshot := progressSnapshot(t, handler)
+	if snapshot.LessonID != "v2-authoritative-lesson" {
+		t.Fatalf("progress lesson id = %q, want v2 id", snapshot.LessonID)
+	}
+	return objectiveStatus(t, snapshot, progress.ObjectiveSolve)
+}
+
+func TestLessonSpecAuthorityIsScopedByRuntimeConcern(t *testing.T) {
+	contracts := divergentAuthorityContracts(t)
+
+	server := newDivergentAuthorityServer(t, contracts)
+	handler := server.Handler()
+
+	lessonResponse := request(t, handler, http.MethodGet, pathLesson, "")
+	if lessonResponse.Code != http.StatusOK {
+		t.Fatalf("GET lesson: %d %s", lessonResponse.Code, lessonResponse.Body.String())
+	}
+	var lesson teaching.LessonSpec
+	if err := json.Unmarshal(lessonResponse.Body.Bytes(), &lesson); err != nil {
+		t.Fatalf("decode lesson: %v", err)
+	}
+	if lesson.LessonID != "v1-authoritative-lesson" {
+		t.Fatalf("lesson api id = %q, want v1 id", lesson.LessonID)
+	}
+	if lesson.InitialEquation.Right.Constant != 12 {
+		t.Fatalf("lesson api equation = %+v, want v1 equation", lesson.InitialEquation)
+	}
+
+	boardResponse := request(t, handler, http.MethodGet, pathBoard, "")
+	if boardResponse.Code != http.StatusOK {
+		t.Fatalf("GET board: %d %s", boardResponse.Code, boardResponse.Body.String())
+	}
+	var board whiteboard.State
+	if err := json.Unmarshal(boardResponse.Body.Bytes(), &board); err != nil {
+		t.Fatalf("decode board: %v", err)
+	}
+	if board.LessonID != "v1-authoritative-lesson" {
+		t.Fatalf("board lesson id = %q, want v1 id", board.LessonID)
+	}
+	content, ok := equationContent(board, "equation-1")
+	if !ok || content.Equation.Right.Constant != 12 {
+		t.Fatalf("board equation = %+v, want v1 equation", content.Equation)
+	}
+
+	initial := progressSnapshot(t, handler)
+	if initial.LessonID != "v2-authoritative-lesson" {
+		t.Fatalf("progress lesson id = %q, want v2 id", initial.LessonID)
+	}
+
+	tests := []struct {
+		name     string
+		response string
+		want     progress.ObjectiveStatus
+	}{
+		{name: "v2 solution demonstrates", response: "9", want: progress.StatusDemonstrated},
+		{name: "v1 solution does not demonstrate", response: "7", want: progress.StatusInProgress},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := solveResponseStatus(t, newDivergentAuthorityServer(t, contracts), tc.response)
+			if got != tc.want {
+				t.Fatalf("solve status for %q = %s, want %s", tc.response, got, tc.want)
+			}
+		})
+	}
 }

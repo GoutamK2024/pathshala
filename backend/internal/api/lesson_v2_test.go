@@ -1,8 +1,13 @@
 package api
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"pathshala/backend/internal/evaluation"
 	"pathshala/backend/internal/lessonv2"
 	"pathshala/backend/internal/teaching"
 )
@@ -28,6 +33,26 @@ func TestLoadLessonV2Success(t *testing.T) {
 	}
 	if loaded.ActionSet.ActionSetID != "linear-equations-core" || loaded.ActionSet.Version != 1 {
 		t.Fatalf("action set identity %q version %d", loaded.ActionSet.ActionSetID, loaded.ActionSet.Version)
+	}
+	if loaded.EvaluationPolicy == nil {
+		t.Fatal("lesson did not load evaluation policy")
+	}
+	if got := loaded.EvaluationPolicy.EvaluatorID(); got != evaluation.EvaluatorID {
+		t.Fatalf("policy evaluator %q, want %q", got, evaluation.EvaluatorID)
+	}
+	for outcome, want := range map[evaluation.Outcome]evaluation.Decision{
+		evaluation.OutcomeUnderstood:          evaluation.DecisionProceed,
+		evaluation.OutcomePartiallyUnderstood: evaluation.DecisionClarify,
+		evaluation.OutcomeMisconception:       evaluation.DecisionRemediate,
+		evaluation.OutcomeInconclusive:        evaluation.DecisionAskFollowUp,
+	} {
+		got, err := loaded.EvaluationPolicy.Decide(outcome)
+		if err != nil {
+			t.Fatalf("Decide(%q): %v", outcome, err)
+		}
+		if got != want {
+			t.Fatalf("Decide(%q) = %q, want %q", outcome, got, want)
+		}
 	}
 
 	expectedNormalIDs := []string{"lesson-01-step-01", "lesson-01-step-03", "lesson-01-step-04"}
@@ -60,6 +85,46 @@ func TestLoadLessonV2Success(t *testing.T) {
 	}
 	if len(loaded.ActionsByID) != 7 {
 		t.Fatalf("got %d actions by id, want 7", len(loaded.ActionsByID))
+	}
+}
+
+func TestLoadEvaluationPolicyRejectsUnknownReference(t *testing.T) {
+	schemas, err := LoadSchemas(contractsDir)
+	if err != nil {
+		t.Fatalf("LoadSchemas: %v", err)
+	}
+	_, err = loadEvaluationPolicy(contractsDir, schemas, lessonv2.EvaluationPolicyRef{PolicyID: "other", Version: "1.0"})
+	if !errors.Is(err, evaluation.ErrInvalidPolicy) {
+		t.Fatalf("error = %v, want %v", err, evaluation.ErrInvalidPolicy)
+	}
+}
+
+func TestLoadEvaluationPolicyRejectsUnknownEvaluator(t *testing.T) {
+	schemas, err := LoadSchemas(contractsDir)
+	if err != nil {
+		t.Fatalf("LoadSchemas: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(contractsDir, "examples", evaluation.DefaultPolicyFixture))
+	if err != nil {
+		t.Fatalf("read policy fixture: %v", err)
+	}
+	modified := strings.Replace(string(raw), `"id": "deterministic-balance-v1"`, `"id": "unknown-evaluator"`, 1)
+	if modified == string(raw) {
+		t.Fatal("policy fixture did not contain evaluator id")
+	}
+
+	contracts := t.TempDir()
+	examples := filepath.Join(contracts, "examples")
+	if err := os.MkdirAll(examples, 0o755); err != nil {
+		t.Fatalf("create examples dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(examples, evaluation.DefaultPolicyFixture), []byte(modified), 0o600); err != nil {
+		t.Fatalf("write modified policy fixture: %v", err)
+	}
+
+	_, err = loadEvaluationPolicy(contracts, schemas, lessonv2.EvaluationPolicyRef{PolicyID: evaluation.DefaultPolicyID, Version: evaluation.DefaultPolicyVersion})
+	if !errors.Is(err, evaluation.ErrUnknownEvaluator) {
+		t.Fatalf("error = %v, want %v", err, evaluation.ErrUnknownEvaluator)
 	}
 }
 

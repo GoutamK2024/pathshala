@@ -6,6 +6,10 @@
   "topic": "Introduction to solving linear equations",
   "title": "Solving Simple Linear Equations",
   "teaching_strategy": "guideline_based",
+  "evaluation_policy": {
+    "policy_id": "deterministic-default",
+    "version": "1.0"
+  },
   "adaptation_freedom": "moderate",
   "prerequisites": [
     {

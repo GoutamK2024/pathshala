@@ -67,6 +67,7 @@ type Server struct {
 	processor               *teaching.Processor
 	engine                  *whiteboard.Engine
 	evaluator               evaluation.Evaluator
+	policy                  evaluation.DecisionPolicy
 	selector                *adaptation.Selector
 	progress                *progress.Tracker
 	lesson                  teaching.LessonSpec
@@ -192,7 +193,14 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	trackerConfig, err := newProgressConfig(lesson, lessonV2)
+	if lessonV2.EvaluationPolicy == nil {
+		return nil, fmt.Errorf("%w: evaluation policy is required", ErrInvalidLessonV2)
+	}
+	evaluator, err := evaluation.NewEvaluator(lessonV2.EvaluationPolicy.EvaluatorID())
+	if err != nil {
+		return nil, err
+	}
+	trackerConfig, err := newProgressConfig(lessonV2)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +221,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		schemas:                 schemas,
 		processor:               processor,
 		engine:                  engine,
-		evaluator:               evaluation.DeterministicBalanceEvaluator{},
+		evaluator:               evaluator,
+		policy:                  lessonV2.EvaluationPolicy,
 		selector:                selector,
 		progress:                tracker,
 		lesson:                  lesson,
@@ -457,9 +466,13 @@ func (s *Server) evaluateStoredResponse(actionID string) (evaluatedDecision, err
 	}
 
 	result := s.evaluator.Evaluate(actionID, question, event.Response)
+	decision, err := s.policy.Decide(result.Outcome)
+	if err != nil {
+		return evaluatedDecision{}, err
+	}
 	return evaluatedDecision{
 		Result:   result,
-		Decision: evaluation.DecisionFor(result.Outcome),
+		Decision: decision,
 	}, nil
 }
 
@@ -471,10 +484,15 @@ func (s *Server) evaluateAction(w http.ResponseWriter, _ *http.Request, actionID
 		writeError(w, statusForError(err), err)
 		return
 	}
+	message, err := s.policy.Message(evaluated.Decision)
+	if err != nil {
+		writeError(w, statusForError(err), err)
+		return
+	}
 	writeJSON(w, http.StatusOK, evaluationResponse{
 		Evaluation:      evaluated.Result,
 		Decision:        evaluated.Decision,
-		DecisionMessage: evaluation.DecisionMessage(evaluated.Decision),
+		DecisionMessage: message,
 	})
 }
 
@@ -491,6 +509,10 @@ func (s *Server) adaptiveAction(w http.ResponseWriter, _ *http.Request, actionID
 
 func (s *Server) adaptiveActionLocked(actionID string) (adaptiveResponse, error) {
 	evaluated, err := s.evaluateStoredResponse(actionID)
+	if err != nil {
+		return adaptiveResponse{}, err
+	}
+	message, err := s.policy.Message(evaluated.Decision)
 	if err != nil {
 		return adaptiveResponse{}, err
 	}
@@ -514,7 +536,7 @@ func (s *Server) adaptiveActionLocked(actionID string) (adaptiveResponse, error)
 	return adaptiveResponse{
 		Evaluation:      evaluated.Result,
 		Decision:        evaluated.Decision,
-		DecisionMessage: evaluation.DecisionMessage(evaluated.Decision),
+		DecisionMessage: message,
 		Action:          action,
 		Execution:       execution,
 		State:           state,

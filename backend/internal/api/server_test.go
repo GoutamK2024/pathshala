@@ -44,6 +44,19 @@ func fixtureBody(t *testing.T, name string) string {
 	return string(raw)
 }
 
+func loadEvaluationContractForTest(t *testing.T) evaluation.PolicyContract {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(contractsDir, "examples", evaluation.DefaultPolicyFixture))
+	if err != nil {
+		t.Fatalf("read evaluation policy fixture: %v", err)
+	}
+	var contract evaluation.PolicyContract
+	if err := json.Unmarshal(raw, &contract); err != nil {
+		t.Fatalf("unmarshal evaluation policy: %v", err)
+	}
+	return contract
+}
+
 func eventRequest(t *testing.T, handler http.Handler, eventID, actionID, eventType, response string) *httptest.ResponseRecorder {
 	t.Helper()
 	body, err := json.Marshal(teaching.RuntimeEvent{
@@ -560,6 +573,67 @@ func TestEvaluateIsRepeatableAndIgnoresRequestBody(t *testing.T) {
 	}
 	if first.Body.String() != second.Body.String() {
 		t.Fatalf("repeated evaluation differs: %s != %s", first.Body.String(), second.Body.String())
+	}
+}
+
+func TestEvaluationRuntimeUsesPolicyContract(t *testing.T) {
+	server := newTestServer(t)
+	handler := server.Handler()
+	actionID := "lesson-01-step-01"
+	if response := request(t, handler, http.MethodPost, pathActions, fixtureBody(t, "step-1.json")); response.Code != http.StatusOK {
+		t.Fatalf("apply action: %d %s", response.Code, response.Body.String())
+	}
+	response := "Subtracting 5 from both sides keeps the equation balanced because both sides change by the same amount."
+	if result := eventRequest(t, handler, "event-policy-contract", actionID, teaching.EventStudentResponse, response); result.Code != http.StatusOK {
+		t.Fatalf("submit event: %d %s", result.Code, result.Body.String())
+	}
+
+	contract := loadEvaluationContractForTest(t)
+	for i := range contract.Outcomes {
+		if contract.Outcomes[i].ID == evaluation.OutcomeUnderstood {
+			contract.Outcomes[i].Decision = evaluation.DecisionClarify
+		}
+	}
+	const customMessage = "Policy-owned clarify message."
+	for i := range contract.Decisions {
+		if contract.Decisions[i].ID == evaluation.DecisionClarify {
+			contract.Decisions[i].Message = customMessage
+		}
+	}
+	policy, err := evaluation.CompilePolicy(contract)
+	if err != nil {
+		t.Fatalf("CompilePolicy: %v", err)
+	}
+	server.policy = policy
+
+	evaluatedRaw := request(t, handler, http.MethodPost, evaluationPath(actionID), "")
+	if evaluatedRaw.Code != http.StatusOK {
+		t.Fatalf("evaluate response: %d %s", evaluatedRaw.Code, evaluatedRaw.Body.String())
+	}
+	var evaluated evaluationResponse
+	if err := json.Unmarshal(evaluatedRaw.Body.Bytes(), &evaluated); err != nil {
+		t.Fatalf("decode evaluation response: %v", err)
+	}
+	if evaluated.Evaluation.Outcome != evaluation.OutcomeUnderstood {
+		t.Fatalf("outcome = %q, want understood", evaluated.Evaluation.Outcome)
+	}
+	if evaluated.Decision != evaluation.DecisionClarify || evaluated.DecisionMessage != customMessage {
+		t.Fatalf("evaluation did not use policy contract: %+v", evaluated)
+	}
+
+	adaptiveRaw := request(t, handler, http.MethodPost, adaptivePath(actionID), "")
+	if adaptiveRaw.Code != http.StatusOK {
+		t.Fatalf("adaptive response: %d %s", adaptiveRaw.Code, adaptiveRaw.Body.String())
+	}
+	var adaptive adaptiveResponse
+	if err := json.Unmarshal(adaptiveRaw.Body.Bytes(), &adaptive); err != nil {
+		t.Fatalf("decode adaptive response: %v", err)
+	}
+	if adaptive.Decision != evaluation.DecisionClarify || adaptive.DecisionMessage != customMessage {
+		t.Fatalf("adaptive result did not use policy contract: %+v", adaptive)
+	}
+	if adaptive.Action.ActionID != "lesson-01-adaptive-clarify" {
+		t.Fatalf("adaptive action = %q, want clarify action", adaptive.Action.ActionID)
 	}
 }
 

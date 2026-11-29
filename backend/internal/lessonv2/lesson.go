@@ -2,6 +2,7 @@ package lessonv2
 
 import (
 	"pathshala/backend/internal/equation"
+	"pathshala/backend/internal/evaluation"
 	"pathshala/backend/internal/teaching"
 )
 
@@ -145,6 +146,11 @@ type ActionSetRef struct {
 	Fixture string `json:"fixture"`
 }
 
+type EvaluationPolicyRef struct {
+	PolicyID string `json:"policy_id"`
+	Version  string `json:"version"`
+}
+
 type LessonSpec struct {
 	SchemaVersion           string                  `json:"schema_version"`
 	LessonID                string                  `json:"lesson_id"`
@@ -161,6 +167,7 @@ type LessonSpec struct {
 	Assessment              Assessment              `json:"assessment"`
 	Constraints             Constraints             `json:"constraints"`
 	InitialEquation         equation.Equation       `json:"initial_equation"`
+	EvaluationPolicy        EvaluationPolicyRef     `json:"evaluation_policy"`
 	ActionSet               ActionSetRef            `json:"action_set"`
 }
 
@@ -190,11 +197,12 @@ type ActionSet struct {
 }
 
 type LoadedLesson struct {
-	Lesson          LessonSpec
-	ActionSet       ActionSet
-	NormalActions   []teaching.TeachingAction
-	AdaptiveActions map[Decision]teaching.TeachingAction
-	ActionsByID     map[string]teaching.TeachingAction
+	Lesson           LessonSpec
+	ActionSet        ActionSet
+	NormalActions    []teaching.TeachingAction
+	AdaptiveActions  map[Decision]teaching.TeachingAction
+	ActionsByID      map[string]teaching.TeachingAction
+	EvaluationPolicy *evaluation.CompiledPolicy
 }
 
 type Config struct {

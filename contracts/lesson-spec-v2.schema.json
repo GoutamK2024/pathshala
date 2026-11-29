@@ -11,6 +11,7 @@
     "topic",
     "title",
     "teaching_strategy",
+    "evaluation_policy",
     "adaptation_freedom",
     "prerequisites",
     "learning_objectives",
@@ -119,6 +120,15 @@
       }
     },
     "initial_equation": { "$ref": "#/$defs/equation" },
+    "evaluation_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy_id", "version"],
+      "properties": {
+        "policy_id": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 }
+      }
+    },
     "action_set": {
       "type": "object",
       "additionalProperties": false,

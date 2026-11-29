@@ -56,6 +56,14 @@ func TestLoadSchemasAndFixtures(t *testing.T) {
 		t.Errorf("ValidateLessonSpec: %v", err)
 	}
 
+	policy, err := os.ReadFile(filepath.Join(contractsDir, "examples", "evaluation-policy-deterministic-default-v1.json"))
+	if err != nil {
+		t.Fatalf("read evaluation policy fixture: %v", err)
+	}
+	if err := validator.ValidateEvaluationPolicy(policy); err != nil {
+		t.Errorf("ValidateEvaluationPolicy: %v", err)
+	}
+
 	action, err := os.ReadFile(filepath.Join(contractsDir, "examples", "step-1.json"))
 	if err != nil {
 		t.Fatalf("read action fixture: %v", err)
@@ -170,6 +178,46 @@ func TestValidateTeachingActionRejectsInvalidDocuments(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validator.ValidateTeachingAction([]byte(tc.raw))
+			if err == nil {
+				t.Fatal("expected validation error, got nil")
+			}
+			if !errors.Is(err, ErrSchemaValidation) {
+				t.Fatalf("expected ErrSchemaValidation, got %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateEvaluationPolicyRejectsInvalidDocuments(t *testing.T) {
+	validator, err := LoadSchemas(contractsDir)
+	if err != nil {
+		t.Fatalf("LoadSchemas: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(contractsDir, "examples", "evaluation-policy-deterministic-default-v1.json"))
+	if err != nil {
+		t.Fatalf("read evaluation policy fixture: %v", err)
+	}
+	base := string(raw)
+
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{"malformed JSON", `{`},
+		{"wrong schema version", strings.Replace(base, `"schema_version": "1.0"`, `"schema_version": "2.0"`, 1)},
+		{"missing policy id", strings.Replace(base, `  "policy_id": "deterministic-default",`, "", 1)},
+		{"empty policy id", strings.Replace(base, `"policy_id": "deterministic-default"`, `"policy_id": ""`, 1)},
+		{"unknown capability", strings.Replace(base, `"misconception-labeling"`, `"auto-teacher"`, 1)},
+		{"invalid decision", strings.Replace(base, `"id": "proceed"`, `"id": "pause"`, 1)},
+		{"missing decision message", strings.Replace(base, `"message": "Proceed to the next concept."`, `"message": ""`, 1)},
+		{"invalid outcome", strings.Replace(base, `"id": "understood"`, `"id": "mystery"`, 1)},
+		{"invalid outcome decision", strings.Replace(base, `"decision": "remediate"`, `"decision": "pause"`, 1)},
+		{"extra root property", strings.Replace(base, `"schema_version": "1.0",`, `"schema_version": "1.0", "javascript": "alert(1)",`, 1)},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validator.ValidateEvaluationPolicy([]byte(tc.raw))
 			if err == nil {
 				t.Fatal("expected validation error, got nil")
 			}

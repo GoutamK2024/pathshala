@@ -19,6 +19,7 @@ const (
 	actionSetSchemaFile  = "action-set.schema.json"
 	lessonV2FixtureFile  = "lesson-linear-equations-v2.json"
 	actionSetFixtureFile = "linear-equations-actions-v1.json"
+	policyFixtureFile    = "evaluation-policy-deterministic-default-v1.json"
 )
 
 var expectedV2ActionFixtures = map[string]string{
@@ -35,6 +36,11 @@ type v2ActionSetRefDoc struct {
 	ID      string `json:"id"`
 	Version int    `json:"version"`
 	Fixture string `json:"fixture"`
+}
+
+type v2EvaluationPolicyRefDoc struct {
+	PolicyID string `json:"policy_id"`
+	Version  string `json:"version"`
 }
 
 type v2MasteryDoc struct {
@@ -57,6 +63,7 @@ type v2LessonDoc struct {
 	LessonID                string                       `json:"lesson_id"`
 	LearningObjectives      []v2LearningObjectiveDoc     `json:"learning_objectives"`
 	PresentationPreferences v2PresentationPreferencesDoc `json:"presentation_preferences"`
+	EvaluationPolicy        v2EvaluationPolicyRefDoc     `json:"evaluation_policy"`
 	ActionSet               v2ActionSetRefDoc            `json:"action_set"`
 }
 
@@ -194,6 +201,7 @@ func TestLessonSpecV2RejectsInvalidDocuments(t *testing.T) {
 		"topic",
 		"title",
 		"teaching_strategy",
+		"evaluation_policy",
 		"adaptation_freedom",
 		"prerequisites",
 		"learning_objectives",
@@ -231,6 +239,24 @@ func TestLessonSpecV2RejectsInvalidDocuments(t *testing.T) {
 			name: "invalid adaptation freedom",
 			raw: string(mutateV2Document(t, base, func(doc map[string]interface{}) {
 				doc["adaptation_freedom"] = "unlimited"
+			})),
+		},
+		invalidCase{
+			name: "missing evaluation policy id",
+			raw: string(mutateV2Document(t, base, func(doc map[string]interface{}) {
+				delete(v2ObjectField(t, doc, "evaluation_policy"), "policy_id")
+			})),
+		},
+		invalidCase{
+			name: "empty evaluation policy version",
+			raw: string(mutateV2Document(t, base, func(doc map[string]interface{}) {
+				v2ObjectField(t, doc, "evaluation_policy")["version"] = ""
+			})),
+		},
+		invalidCase{
+			name: "extra evaluation policy property",
+			raw: string(mutateV2Document(t, base, func(doc map[string]interface{}) {
+				v2ObjectField(t, doc, "evaluation_policy")["unexpected"] = true
 			})),
 		},
 		invalidCase{
@@ -463,6 +489,7 @@ func TestActionSetRejectsInvalidDocuments(t *testing.T) {
 func TestV2FixturesAreConsistent(t *testing.T) {
 	lessonSchema := compileV2Schema(t, lessonV2SchemaFile)
 	actionSetSchema := compileV2Schema(t, actionSetSchemaFile)
+	policySchema := compileV2Schema(t, evaluationPolicySchemaFile)
 	lessonRaw := readV2Fixture(t, lessonV2FixtureFile)
 	lessonRefPath := assertV2FixtureReference(t, "lesson-linear-equations-v2.json")
 	if lessonRefPath != filepath.Join(contractsDir, "examples", lessonV2FixtureFile) {
@@ -480,6 +507,14 @@ func TestV2FixturesAreConsistent(t *testing.T) {
 	if err := validate(actionSetSchema, "action set", actionSetRaw); err != nil {
 		t.Fatalf("ValidateActionSet: %v", err)
 	}
+	assertV2FixtureReference(t, policyFixtureFile)
+	policyRaw, err := os.ReadFile(filepath.Join(contractsDir, "examples", policyFixtureFile))
+	if err != nil {
+		t.Fatalf("read evaluation policy fixture: %v", err)
+	}
+	if err := validate(policySchema, "evaluation policy", policyRaw); err != nil {
+		t.Fatalf("ValidateEvaluationPolicy: %v", err)
+	}
 
 	var lesson v2LessonDoc
 	if err := json.Unmarshal(lessonRaw, &lesson); err != nil {
@@ -489,7 +524,17 @@ func TestV2FixturesAreConsistent(t *testing.T) {
 	if err := json.Unmarshal(actionSetRaw, &actionSet); err != nil {
 		t.Fatalf("unmarshal action set fixture: %v", err)
 	}
+	var policyDoc v2EvaluationPolicyRefDoc
+	if err := json.Unmarshal(policyRaw, &policyDoc); err != nil {
+		t.Fatalf("unmarshal evaluation policy fixture: %v", err)
+	}
 
+	if lesson.EvaluationPolicy.PolicyID != policyDoc.PolicyID {
+		t.Fatalf("policy id mismatch: lesson %q, policy %q", lesson.EvaluationPolicy.PolicyID, policyDoc.PolicyID)
+	}
+	if lesson.EvaluationPolicy.Version != policyDoc.Version {
+		t.Fatalf("policy version mismatch: lesson %q, policy %q", lesson.EvaluationPolicy.Version, policyDoc.Version)
+	}
 	if lesson.ActionSet.ID != actionSet.ActionSetID {
 		t.Fatalf("action set id mismatch: lesson %q, action set %q", lesson.ActionSet.ID, actionSet.ActionSetID)
 	}

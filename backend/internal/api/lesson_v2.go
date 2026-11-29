@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"pathshala/backend/internal/evaluation"
 	"pathshala/backend/internal/lessonv2"
 	"pathshala/backend/internal/progress"
 	"pathshala/backend/internal/teaching"
@@ -68,13 +69,13 @@ func validateV2ActionFixture(contractsDir string, schemas *SchemaValidator, fixt
 	return action, nil
 }
 
-func newProgressConfig(lesson teaching.LessonSpec, loaded *lessonv2.LoadedLesson) (progress.Config, error) {
-	solution, err := lesson.InitialEquation.Solution()
+func newProgressConfig(loaded *lessonv2.LoadedLesson) (progress.Config, error) {
+	solution, err := loaded.Lesson.InitialEquation.Solution()
 	if err != nil {
-		return progress.Config{}, fmt.Errorf("lesson solution: %w", err)
+		return progress.Config{}, fmt.Errorf("lesson v2 solution: %w", err)
 	}
 	cfg := progress.Config{
-		LessonID:           lesson.LessonID,
+		LessonID:           loaded.Lesson.LessonID,
 		Solution:           solution,
 		ObjectivesByAction: make(map[string][]progress.ObjectiveID),
 	}
@@ -135,6 +136,38 @@ func v2IsSupportedDecision(decision lessonv2.Decision) bool {
 	return false
 }
 
+func loadEvaluationPolicy(contractsDir string, schemas *SchemaValidator, reference lessonv2.EvaluationPolicyRef) (*evaluation.CompiledPolicy, error) {
+	if reference.PolicyID == "" || reference.Version == "" {
+		return nil, fmt.Errorf("policy_id and version are required")
+	}
+	fixture, err := evaluation.PolicyFixtureFor(evaluation.PolicyReference{PolicyID: reference.PolicyID, Version: reference.Version})
+	if err != nil {
+		return nil, err
+	}
+	path, err := resolveV2Fixture(contractsDir, fixture)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation policy fixture: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read evaluation policy fixture %s: %v", fixture, err)
+	}
+	if err := schemas.ValidateEvaluationPolicy(raw); err != nil {
+		return nil, err
+	}
+	var contract evaluation.PolicyContract
+	if err := json.Unmarshal(raw, &contract); err != nil {
+		return nil, fmt.Errorf("unmarshal evaluation policy: %v", err)
+	}
+	if contract.SchemaVersion != evaluation.PolicySchemaVersion {
+		return nil, fmt.Errorf("unsupported evaluation policy schema_version %q", contract.SchemaVersion)
+	}
+	if contract.PolicyID != reference.PolicyID || contract.Version != reference.Version {
+		return nil, fmt.Errorf("evaluation policy reference mismatch: lesson %q version %q, policy %q version %q", reference.PolicyID, reference.Version, contract.PolicyID, contract.Version)
+	}
+	return evaluation.CompilePolicy(contract)
+}
+
 func LoadLessonV2(cfg lessonv2.Config, schemas *SchemaValidator) (*lessonv2.LoadedLesson, error) {
 	if schemas == nil {
 		return nil, fmt.Errorf("%w: schema validator is required", ErrInvalidLessonV2)
@@ -193,10 +226,15 @@ func LoadLessonV2(cfg lessonv2.Config, schemas *SchemaValidator) (*lessonv2.Load
 		return nil, fmt.Errorf("%w: action set version mismatch: lesson %d, action set %d", ErrInvalidLessonV2, lesson.ActionSet.Version, actionSet.Version)
 	}
 
-	return validateV2LoadedLesson(cfg.ContractsDir, schemas, lesson, actionSet)
+	policy, err := loadEvaluationPolicy(cfg.ContractsDir, schemas, lesson.EvaluationPolicy)
+	if err != nil {
+		return nil, fmt.Errorf("%w: evaluation policy: %v", ErrInvalidLessonV2, err)
+	}
+
+	return validateV2LoadedLesson(cfg.ContractsDir, schemas, lesson, actionSet, policy)
 }
 
-func validateV2LoadedLesson(contractsDir string, schemas *SchemaValidator, lesson lessonv2.LessonSpec, actionSet lessonv2.ActionSet) (*lessonv2.LoadedLesson, error) {
+func validateV2LoadedLesson(contractsDir string, schemas *SchemaValidator, lesson lessonv2.LessonSpec, actionSet lessonv2.ActionSet, policy *evaluation.CompiledPolicy) (*lessonv2.LoadedLesson, error) {
 	objectiveIDs := make(map[lessonv2.ObjectiveID]struct{}, len(lesson.LearningObjectives))
 	for _, objective := range lesson.LearningObjectives {
 		if objective.ID == "" {
@@ -300,12 +338,18 @@ func validateV2LoadedLesson(contractsDir string, schemas *SchemaValidator, lesso
 			return nil, fmt.Errorf("%w: decision %q maps to %d actions, want 1", ErrInvalidLessonV2, decision, len(actions))
 		}
 	}
+	for _, decision := range policy.Decisions() {
+		if _, ok := adaptiveActions[lessonv2.Decision(decision)]; !ok {
+			return nil, fmt.Errorf("%w: evaluation policy decision %q has no adaptive action", ErrInvalidLessonV2, decision)
+		}
+	}
 
 	return &lessonv2.LoadedLesson{
-		Lesson:          lesson,
-		ActionSet:       actionSet,
-		NormalActions:   normalActions,
-		AdaptiveActions: adaptiveActions,
-		ActionsByID:     actionsByID,
+		Lesson:           lesson,
+		ActionSet:        actionSet,
+		NormalActions:    normalActions,
+		AdaptiveActions:  adaptiveActions,
+		ActionsByID:      actionsByID,
+		EvaluationPolicy: policy,
 	}, nil
 }

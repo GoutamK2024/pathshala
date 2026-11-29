@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "policy_id": "deterministic-default",
+  "version": "1.0",
+  "evaluator": {
+    "id": "deterministic-balance-v1",
+    "capabilities": ["outcome-classification", "misconception-labeling"]
+  },
+  "decisions": [
+    {
+      "id": "proceed",
+      "message": "Proceed to the next concept."
+    },
+    {
+      "id": "clarify",
+      "message": "Ask the learner to explain why the operation preserves equality."
+    },
+    {
+      "id": "remediate",
+      "message": "Revisit the idea that the same operation must be applied to both sides."
+    },
+    {
+      "id": "ask_follow_up",
+      "message": "Ask a short follow-up question before deciding what to teach next."
+    }
+  ],
+  "outcomes": [
+    { "id": "understood", "decision": "proceed" },
+    { "id": "partially_understood", "decision": "clarify" },
+    { "id": "misconception", "decision": "remediate" },
+    { "id": "inconclusive", "decision": "ask_follow_up" }
+  ]
+}

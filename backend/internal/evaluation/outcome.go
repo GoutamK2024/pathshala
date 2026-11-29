@@ -11,6 +11,18 @@ const (
 
 const EvaluatorID = "deterministic-balance-v1"
 
+var supportedOutcomes = map[Outcome]struct{}{
+	OutcomeUnderstood:          {},
+	OutcomePartiallyUnderstood: {},
+	OutcomeMisconception:       {},
+	OutcomeInconclusive:        {},
+}
+
+func IsSupportedOutcome(outcome Outcome) bool {
+	_, ok := supportedOutcomes[outcome]
+	return ok
+}
+
 type Result struct {
 	ActionID      string  `json:"action_id"`
 	Outcome       Outcome `json:"outcome"`

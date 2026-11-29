@@ -1,0 +1,238 @@
+:root {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #1f2933;
+  background: #f4f6f8;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+header p {
+  margin: 4px 0 20px;
+  color: #52606d;
+}
+
+.teacher-message {
+  background: #e8f2ff;
+  border: 1px solid #b9d5ff;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.teacher-message h2,
+.action-panel h2,
+.conversation h2,
+.student-interaction h2,
+.evaluation h2,
+.lesson-actions h2,
+.lesson-complete h2,
+.progress-panel h2 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.teacher-message p {
+  margin: 0;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 16px;
+}
+
+.whiteboard {
+  position: relative;
+  min-height: 360px;
+  background: #ffffff;
+  border: 1px solid #cbd2d9;
+  border-radius: 8px;
+}
+
+.board-object {
+  position: absolute;
+}
+
+.equation {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 1.6rem;
+}
+
+.equals {
+  margin: 0 4px;
+}
+
+.math-fragment.highlighted {
+  background: #ffe08a;
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+
+.board-annotation {
+  margin: 0;
+  color: #7b3f00;
+  font-size: 0.95rem;
+}
+
+.board-text,
+.board-diagram {
+  margin: 0;
+}
+
+.action-panel {
+  background: #ffffff;
+  border: 1px solid #cbd2d9;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.action-panel button {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  margin-bottom: 8px;
+  border: 1px solid #3e7cb1;
+  border-radius: 6px;
+  background: #f7fbff;
+  color: #174a75;
+  cursor: pointer;
+}
+
+.action-panel button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.checks {
+  border-top: 1px solid #e4e7eb;
+  padding-top: 8px;
+}
+
+.version {
+  color: #52606d;
+}
+
+.execution,
+.solution,
+.error {
+  font-size: 0.9rem;
+}
+
+.solution.valid {
+  color: #0b7a45;
+}
+
+.solution.invalid,
+.error {
+  color: #b42318;
+}
+
+.conversation,
+.student-interaction,
+.evaluation,
+.lesson-actions,
+.lesson-complete,
+.progress-panel {
+  background: #ffffff;
+  border: 1px solid #cbd2d9;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.conversation p,
+.student-interaction p,
+.evaluation p {
+  margin: 0 0 8px;
+}
+
+.conversation ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.student-interaction textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid #cbd2d9;
+  border-radius: 6px;
+  font: inherit;
+  resize: vertical;
+}
+
+.student-interaction button,
+.evaluation button,
+.lesson-actions button {
+  padding: 10px 16px;
+  border: 1px solid #3e7cb1;
+  border-radius: 6px;
+  background: #f7fbff;
+  color: #174a75;
+  cursor: pointer;
+}
+
+.student-interaction button:disabled,
+.evaluation button:disabled,
+.lesson-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.confirmation {
+  margin-top: 8px !important;
+  color: #0b7a45;
+}
+
+.evaluation button + button {
+  margin-left: 8px;
+}
+
+.evaluation-result {
+  margin-top: 12px;
+  padding: 12px;
+  background: #f7fbff;
+  border: 1px solid #b9d5ff;
+  border-radius: 6px;
+}
+
+.selected-action {
+  margin-top: 12px !important;
+  color: #174a75;
+}
+
+.progress-panel ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.progress-panel li {
+  margin-bottom: 8px;
+}
+
+.lesson-complete {
+  color: #0b7a45;
+}
+
+@media (max-width: 760px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+}

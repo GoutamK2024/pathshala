@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WhiteboardState",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "board_id", "version", "lesson_id", "objects"],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "board_id": { "type": "string", "minLength": 1 },
+    "version": { "type": "integer", "minimum": 0 },
+    "lesson_id": { "type": "string", "minLength": 1 },
+    "objects": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/object" }
+    }
+  },
+  "$defs": {
+    "term": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variable", "coefficient", "constant"],
+      "properties": {
+        "variable": { "const": "x" },
+        "coefficient": { "type": "integer" },
+        "constant": { "type": "integer" }
+      }
+    },
+    "equation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["left", "right"],
+      "properties": {
+        "left": { "$ref": "#/$defs/term" },
+        "right": { "$ref": "#/$defs/term" }
+      }
+    },
+    "highlightTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["side", "term"],
+      "properties": {
+        "side": { "enum": ["left", "right"] },
+        "term": { "enum": ["variable", "constant", "all"] }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      }
+    },
+    "object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object_id", "type", "position", "visible", "content"],
+      "properties": {
+        "object_id": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["equation", "text", "annotation", "diagram"] },
+        "position": { "$ref": "#/$defs/position" },
+        "visible": { "type": "boolean" },
+        "content": { "oneOf": [
+          { "$ref": "#/$defs/equationContent" },
+          { "$ref": "#/$defs/textContent" },
+          { "$ref": "#/$defs/annotationContent" },
+          { "$ref": "#/$defs/diagramContent" }
+        ] }
+      }
+    },
+    "equationContent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "equation", "highlights"],
+      "properties": {
+        "kind": { "const": "equation" },
+        "equation": { "$ref": "#/$defs/equation" },
+        "highlights": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/highlightTarget" }
+        }
+      }
+    },
+    "textContent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": {
+        "kind": { "const": "text" },
+        "text": { "type": "string" }
+      }
+    },
+    "annotationContent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": {
+        "kind": { "const": "annotation" },
+        "text": { "type": "string" }
+      }
+    },
+    "diagramContent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "description"],
+      "properties": {
+        "kind": { "const": "diagram" },
+        "description": { "type": "string" }
+      }
+    }
+  }
+}

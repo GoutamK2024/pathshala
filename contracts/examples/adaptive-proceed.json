@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0",
+  "action_id": "lesson-01-adaptive-proceed",
+  "sequence": 2,
+  "expected_presentation_version": 1,
+  "teacher": {
+    "message": "Good reasoning. Try a closely related equation using the same balance idea."
+  },
+  "presentation": {
+    "commands": [
+      {
+        "type": "clear"
+      },
+      {
+        "type": "display_equation",
+        "object_id": "equation-1",
+        "equation": {
+          "left": { "variable": "x", "coefficient": 1, "constant": 3 },
+          "right": { "variable": "x", "coefficient": 0, "constant": 9 }
+        }
+      },
+      {
+        "type": "annotate",
+        "object_id": "annotation-adaptive-proceed",
+        "position": { "x": 24, "y": 170 },
+        "content": {
+          "kind": "annotation",
+          "text": "Use the same idea: subtract 3 from both sides."
+        }
+      }
+    ]
+  },
+  "interaction": {
+    "type": "free_text",
+    "prompt": "Solve x + 3 = 9 and explain why subtracting 3 from both sides keeps it balanced."
+  },
+  "completion": {
+    "wait_for": "student_response"
+  }
+}

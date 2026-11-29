@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "action_id": "lesson-01-adaptive-ask-follow-up",
+  "sequence": 2,
+  "expected_presentation_version": 1,
+  "teacher": {
+    "message": "Let's restate your thinking before choosing the next step."
+  },
+  "presentation": {
+    "commands": [
+      {
+        "type": "highlight",
+        "object_id": "equation-1",
+        "target": { "side": "right", "term": "all" }
+      },
+      {
+        "type": "annotate",
+        "object_id": "annotation-adaptive-follow-up",
+        "position": { "x": 24, "y": 170 },
+        "content": {
+          "kind": "annotation",
+          "text": "Say your idea again in a different way."
+        }
+      }
+    ]
+  },
+  "interaction": {
+    "type": "free_text",
+    "prompt": "Can you explain your previous answer in another way?"
+  },
+  "completion": {
+    "wait_for": "student_response"
+  }
+}

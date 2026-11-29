@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "action_id": "lesson-01-step-02",
+  "sequence": 2,
+  "expected_presentation_version": 1,
+  "teacher": {
+    "message": "The equation is solved. Check the result by substitution."
+  },
+  "presentation": {
+    "commands": [
+      {
+        "type": "highlight",
+        "object_id": "equation-1",
+        "target": { "side": "right", "term": "constant" }
+      }
+    ]
+  },
+  "completion": {
+    "wait_for": "presentation_complete"
+  }
+}

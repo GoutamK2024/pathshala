@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TeachingAction",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "action_id",
+    "sequence",
+    "expected_presentation_version",
+    "teacher",
+    "presentation",
+    "completion"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "action_id": { "type": "string", "minLength": 1 },
+    "sequence": { "type": "integer", "minimum": 1 },
+    "expected_presentation_version": { "type": "integer", "minimum": 0 },
+    "teacher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message"],
+      "properties": {
+        "message": { "type": "string", "minLength": 1 }
+      }
+    },
+    "presentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commands"],
+      "properties": {
+        "commands": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "oneOf": [
+            { "$ref": "#/$defs/displayEquationCommand" },
+            { "$ref": "#/$defs/highlightCommand" },
+            { "$ref": "#/$defs/transformEquationCommand" },
+            { "$ref": "#/$defs/annotateCommand" },
+            { "$ref": "#/$defs/removeCommand" },
+            { "$ref": "#/$defs/clearCommand" }
+          ] }
+        }
+      }
+    },
+    "interaction": { "oneOf": [
+      { "$ref": "#/$defs/freeTextInteraction" },
+      { "$ref": "#/$defs/numericInteraction" },
+      { "$ref": "#/$defs/multipleChoiceInteraction" }
+    ] },
+    "completion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wait_for"],
+      "properties": {
+        "wait_for": {
+          "enum": ["presentation_complete", "student_response", "student_task_complete"]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "term": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variable", "coefficient", "constant"],
+      "properties": {
+        "variable": { "const": "x" },
+        "coefficient": { "type": "integer" },
+        "constant": { "type": "integer" }
+      }
+    },
+    "equation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["left", "right"],
+      "properties": {
+        "left": { "$ref": "#/$defs/term" },
+        "right": { "$ref": "#/$defs/term" }
+      }
+    },
+    "highlightTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["side", "term"],
+      "properties": {
+        "side": { "enum": ["left", "right"] },
+        "term": { "enum": ["variable", "constant", "all"] }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "value", "scope"],
+      "properties": {
+        "type": { "enum": ["add", "subtract"] },
+        "value": { "type": "integer", "minimum": 1 },
+        "scope": { "const": "both" }
+      }
+    },
+    "displayEquationCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "object_id", "equation"],
+      "properties": {
+        "type": { "const": "display_equation" },
+        "object_id": { "type": "string", "minLength": 1 },
+        "equation": { "$ref": "#/$defs/equation" }
+      }
+    },
+    "highlightCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "object_id", "target"],
+      "properties": {
+        "type": { "const": "highlight" },
+        "object_id": { "type": "string", "minLength": 1 },
+        "target": { "$ref": "#/$defs/highlightTarget" }
+      }
+    },
+    "transformEquationCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "object_id", "operation"],
+      "properties": {
+        "type": { "const": "transform_equation" },
+        "object_id": { "type": "string", "minLength": 1 },
+        "operation": { "$ref": "#/$defs/operation" }
+      }
+    },
+    "annotateCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "object_id", "position", "content"],
+      "properties": {
+        "type": { "const": "annotate" },
+        "object_id": { "type": "string", "minLength": 1 },
+        "position": { "$ref": "#/$defs/position" },
+        "content": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "text"],
+          "properties": {
+            "kind": { "const": "annotation" },
+            "text": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "removeCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "object_id"],
+      "properties": {
+        "type": { "const": "remove" },
+        "object_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "clearCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "clear" }
+      }
+    },
+    "freeTextInteraction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "prompt"],
+      "properties": {
+        "type": { "const": "free_text" },
+        "prompt": { "type": "string", "minLength": 1 }
+      }
+    },
+    "numericInteraction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "prompt"],
+      "properties": {
+        "type": { "const": "numeric" },
+        "prompt": { "type": "string", "minLength": 1 }
+      }
+    },
+    "multipleChoiceInteraction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "prompt", "options"],
+      "properties": {
+        "type": { "const": "multiple_choice" },
+        "prompt": { "type": "string", "minLength": 1 },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "label": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

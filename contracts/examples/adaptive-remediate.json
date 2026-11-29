@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "action_id": "lesson-01-adaptive-remediate",
+  "sequence": 2,
+  "expected_presentation_version": 1,
+  "teacher": {
+    "message": "Imagine a balance scale. Removing 5 units from only one side makes that side lighter and the scale tips."
+  },
+  "presentation": {
+    "commands": [
+      {
+        "type": "highlight",
+        "object_id": "equation-1",
+        "target": { "side": "left", "term": "all" }
+      },
+      {
+        "type": "annotate",
+        "object_id": "annotation-adaptive-remediate",
+        "position": { "x": 24, "y": 170 },
+        "content": {
+          "kind": "annotation",
+          "text": "Balance scale: left pan 12 - 5 = 7, right pan still 12. The scale tips because only one side changed."
+        }
+      }
+    ]
+  },
+  "interaction": {
+    "type": "free_text",
+    "prompt": "What went wrong when only one side was changed?"
+  },
+  "completion": {
+    "wait_for": "student_response"
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0",
+  "action_id": "lesson-01-step-03",
+  "sequence": 3,
+  "expected_presentation_version": 2,
+  "teacher": {
+    "message": "Let us return to the original equation and find the value of x."
+  },
+  "presentation": {
+    "commands": [
+      {
+        "type": "clear"
+      },
+      {
+        "type": "display_equation",
+        "object_id": "equation-1",
+        "equation": {
+          "left": { "variable": "x", "coefficient": 1, "constant": 5 },
+          "right": { "variable": "x", "coefficient": 0, "constant": 12 }
+        }
+      },
+      {
+        "type": "annotate",
+        "object_id": "annotation-original-equation",
+        "position": { "x": 24, "y": 170 },
+        "content": {
+          "kind": "annotation",
+          "text": "Original equation: x + 5 = 12"
+        }
+      }
+    ]
+  },
+  "interaction": {
+    "type": "numeric",
+    "prompt": "What value of x makes x + 5 = 12 true?"
+  },
+  "completion": {
+    "wait_for": "student_response"
+  }
+}

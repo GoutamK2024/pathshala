@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "action_id": "lesson-01-adaptive-clarify",
+  "sequence": 2,
+  "expected_presentation_version": 1,
+  "teacher": {
+    "message": "Think of the equals sign as a balance. If both sides lose the same amount, the scale stays level."
+  },
+  "presentation": {
+    "commands": [
+      {
+        "type": "highlight",
+        "object_id": "equation-1",
+        "target": { "side": "left", "term": "all" }
+      },
+      {
+        "type": "highlight",
+        "object_id": "equation-1",
+        "target": { "side": "right", "term": "all" }
+      },
+      {
+        "type": "annotate",
+        "object_id": "annotation-adaptive-clarify",
+        "position": { "x": 24, "y": 170 },
+        "content": {
+          "kind": "annotation",
+          "text": "Both sides lose the same amount, so the balance stays level."
+        }
+      }
+    ]
+  },
+  "interaction": {
+    "type": "free_text",
+    "prompt": "In your own words, why does subtracting the same number from both sides keep the equation balanced?"
+  },
+  "completion": {
+    "wait_for": "student_response"
+  }
+}

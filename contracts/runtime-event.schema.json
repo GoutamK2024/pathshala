@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RuntimeEvent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "action_id",
+    "type"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "event_id": { "type": "string", "minLength": 1 },
+    "action_id": { "type": "string", "minLength": 1 },
+    "type": {
+      "enum": ["presentation_complete", "student_response", "student_task_complete"]
+    },
+    "response": { "type": "string", "minLength": 1 }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "type": { "const": "student_response" } },
+        "required": ["type"]
+      },
+      "then": { "required": ["response"] }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "enum": ["presentation_complete", "student_task_complete"]
+          }
+        },
+        "required": ["type"]
+      },
+      "then": { "not": { "required": ["response"] } }
+    }
+  ]
+}

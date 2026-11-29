@@ -1,0 +1,48 @@
+{
+  "schema_version": "1.0",
+  "action_id": "lesson-01-step-01",
+  "sequence": 1,
+  "expected_presentation_version": 0,
+  "teacher": {
+    "message": "We want x by itself. Subtract 5 from both sides so the equation stays balanced."
+  },
+  "presentation": {
+    "commands": [
+      {
+        "type": "highlight",
+        "object_id": "equation-1",
+        "target": { "side": "left", "term": "constant" }
+      },
+      {
+        "type": "highlight",
+        "object_id": "equation-1",
+        "target": { "side": "right", "term": "all" }
+      },
+      {
+        "type": "annotate",
+        "object_id": "annotation-1",
+        "position": { "x": 24, "y": 120 },
+        "content": {
+          "kind": "annotation",
+          "text": "Subtract 5 from both sides"
+        }
+      },
+      {
+        "type": "transform_equation",
+        "object_id": "equation-1",
+        "operation": {
+          "type": "subtract",
+          "value": 5,
+          "scope": "both"
+        }
+      }
+    ]
+  },
+  "interaction": {
+    "type": "free_text",
+    "prompt": "Why does this keep both sides equal?"
+  },
+  "completion": {
+    "wait_for": "student_response"
+  }
+}

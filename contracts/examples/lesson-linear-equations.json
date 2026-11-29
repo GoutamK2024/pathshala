@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.1",
+  "lesson_id": "lesson-linear-equations-01",
+  "topic": "Introduction to solving linear equations",
+  "grade": 7,
+  "learning_objectives": [
+    {
+      "id": "obj-equality",
+      "text": "Understand that equality means both sides have the same value."
+    },
+    {
+      "id": "obj-balance",
+      "text": "Understand that applying the same operation to both sides preserves equality."
+    },
+    {
+      "id": "obj-solve",
+      "text": "Solve a simple equation such as x + 5 = 12."
+    },
+    {
+      "id": "obj-justify",
+      "text": "Explain why the resulting solution is correct."
+    }
+  ],
+  "teaching_actions": [
+    { "fixture": "step-1.json" },
+    { "fixture": "solve-original.json" },
+    { "fixture": "justify-solution.json" }
+  ],
+  "prerequisites": [
+    "Basic addition and subtraction.",
+    "Positive integers.",
+    "Simple algebraic expressions."
+  ],
+  "constraints": {
+    "operations": ["add", "subtract"],
+    "allow_negative_numbers": false,
+    "variable": "x"
+  },
+  "assessment": {
+    "prompt": "Substitute x = 7 into x + 5 = 12. Explain why this shows the solution is correct.",
+    "require_reasoning": true
+  },
+  "initial_equation": {
+    "left": { "variable": "x", "coefficient": 1, "constant": 5 },
+    "right": { "variable": "x", "coefficient": 0, "constant": 12 }
+  }
+}

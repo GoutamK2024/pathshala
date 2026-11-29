@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.0",
+  "event_id": "event-lesson-01-step-01-response-01",
+  "action_id": "lesson-01-step-01",
+  "type": "student_response",
+  "response": "Subtracting 5 from both sides keeps the equation balanced because both sides change by the same amount."
+}

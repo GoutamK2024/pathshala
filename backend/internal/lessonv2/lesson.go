@@ -197,12 +197,13 @@ type ActionSet struct {
 }
 
 type LoadedLesson struct {
-	Lesson           LessonSpec
-	ActionSet        ActionSet
-	NormalActions    []teaching.TeachingAction
-	AdaptiveActions  map[Decision]teaching.TeachingAction
-	ActionsByID      map[string]teaching.TeachingAction
-	EvaluationPolicy *evaluation.CompiledPolicy
+	Lesson                   LessonSpec
+	ActionSet                ActionSet
+	NormalActions            []teaching.TeachingAction
+	AdaptiveActions          map[Decision]teaching.TeachingAction
+	ActionsByID              map[string]teaching.TeachingAction
+	EvaluationPolicyContract evaluation.PolicyContract
+	EvaluationPolicy         *evaluation.CompiledPolicy
 }
 
 type Config struct {

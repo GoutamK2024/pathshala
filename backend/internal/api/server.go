@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"pathshala/backend/internal/adaptation"
 	"pathshala/backend/internal/equation"
 	"pathshala/backend/internal/evaluation"
+	"pathshala/backend/internal/gemini"
 	"pathshala/backend/internal/lessonv2"
 	"pathshala/backend/internal/progress"
 	"pathshala/backend/internal/resolution"
@@ -48,6 +50,8 @@ type ServerConfig struct {
 	ContractsDir       string
 	LessonV2Fixture    string
 	ActionSetV2Fixture string
+	EvaluatorMode      string
+	GeminiClient       gemini.Client
 }
 
 type evaluationContext struct {
@@ -66,7 +70,7 @@ type Server struct {
 	schemas                 *SchemaValidator
 	processor               *teaching.Processor
 	engine                  *whiteboard.Engine
-	evaluator               evaluation.Evaluator
+	runtimeEvaluator        RuntimeEvaluator
 	policy                  evaluation.DecisionPolicy
 	selector                *adaptation.Selector
 	progress                *progress.Tracker
@@ -196,7 +200,16 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if lessonV2.EvaluationPolicy == nil {
 		return nil, fmt.Errorf("%w: evaluation policy is required", ErrInvalidLessonV2)
 	}
-	evaluator, err := evaluation.NewEvaluator(lessonV2.EvaluationPolicy.EvaluatorID())
+	evaluatorMode, err := resolveEvaluatorMode(cfg.EvaluatorMode)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := evaluationPolicyForMode(lessonV2.EvaluationPolicyContract, evaluatorMode)
+	if err != nil {
+		return nil, err
+	}
+	lessonV2.EvaluationPolicy = policy
+	runtimeEvaluator, err := newRuntimeEvaluator(cfg, lessonV2, evaluatorMode)
 	if err != nil {
 		return nil, err
 	}
@@ -221,8 +234,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		schemas:                 schemas,
 		processor:               processor,
 		engine:                  engine,
-		evaluator:               evaluator,
-		policy:                  lessonV2.EvaluationPolicy,
+		runtimeEvaluator:        runtimeEvaluator,
+		policy:                  policy,
 		selector:                selector,
 		progress:                tracker,
 		lesson:                  lesson,
@@ -438,21 +451,66 @@ func (s *Server) submitEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) submitEventLocked(event teaching.RuntimeEvent) (teaching.EventResult, error) {
+	var (
+		preEvaluated    evaluation.Result
+		preObjectiveIDs []progress.ObjectiveID
+		hasPreEval      bool
+	)
+	if event.Type == teaching.EventStudentResponse {
+		question, ok := s.processor.InteractionPrompt(event.ActionID)
+		if !ok {
+			// Let processor return the canonical error.
+		} else if s.processor.HasPendingAction(event.ActionID) && !s.processor.HasCompletedAction(event.ActionID) {
+			if _, seen := s.processor.EventResult(event.EventID); !seen {
+				preObjectiveIDs = mergeObjectiveIDs(s.progress.ObjectivesForAction(event.ActionID), s.peekEvaluationContext(event.ActionID, event.EventID))
+				evaluated, err := s.runtimeEvaluator.Evaluate(context.Background(), EvaluationRequest{
+					ActionID:           event.ActionID,
+					Question:           question,
+					LearnerResponse:    event.Response,
+					ObjectiveIDs:       preObjectiveIDs,
+					ObjectivesOptional: len(preObjectiveIDs) == 0,
+				})
+				if err != nil {
+					return teaching.EventResult{}, err
+				}
+				preEvaluated = evaluated
+				hasPreEval = true
+			}
+		}
+	}
+
 	result, err := s.processor.SubmitEvent(event)
 	if err != nil {
 		return teaching.EventResult{}, err
 	}
 	s.checkpointNow("event-accepted")
 	if event.Type == teaching.EventStudentResponse {
-		question, _ := s.processor.InteractionPrompt(event.ActionID)
-		evaluated := s.evaluator.Evaluate(event.ActionID, question, event.Response)
-		objectiveIDs := mergeObjectiveIDs(s.progress.ObjectivesForAction(event.ActionID), s.bindEvaluationContext(event.ActionID, event.EventID))
+		objectiveIDs := preObjectiveIDs
+		evaluated := preEvaluated
+		if !hasPreEval {
+			question, _ := s.processor.InteractionPrompt(event.ActionID)
+			objectiveIDs = mergeObjectiveIDs(s.progress.ObjectivesForAction(event.ActionID), s.bindEvaluationContext(event.ActionID, event.EventID))
+			evaluated, err = s.runtimeEvaluator.Evaluate(context.Background(), EvaluationRequest{
+				ActionID:           event.ActionID,
+				Question:           question,
+				LearnerResponse:    event.Response,
+				ObjectiveIDs:       objectiveIDs,
+				ObjectivesOptional: len(objectiveIDs) == 0,
+			})
+			if err != nil {
+				return teaching.EventResult{}, err
+			}
+		} else {
+			// Bind context now that event is accepted; keep objective IDs used for evaluation.
+			bound := s.bindEvaluationContext(event.ActionID, event.EventID)
+			objectiveIDs = mergeObjectiveIDs(objectiveIDs, bound)
+		}
 		s.progress.RecordResponseForObjectives(event.ActionID, event.EventID, event.Response, evaluated, objectiveIDs)
 	}
 	return result, nil
 }
 
-func (s *Server) evaluateStoredResponse(actionID string) (evaluatedDecision, error) {
+func (s *Server) evaluateStoredResponse(ctx context.Context, actionID string) (evaluatedDecision, error) {
 	if !s.processor.HasAction(actionID) {
 		return evaluatedDecision{}, fmt.Errorf("%w: %q", teaching.ErrUnknownAction, actionID)
 	}
@@ -465,8 +523,18 @@ func (s *Server) evaluateStoredResponse(actionID string) (evaluatedDecision, err
 		return evaluatedDecision{}, fmt.Errorf("%w: %q", teaching.ErrNoInteractionPrompt, actionID)
 	}
 
-	result := s.evaluator.Evaluate(actionID, question, event.Response)
-	decision, err := s.policy.Decide(result.Outcome)
+	objectiveIDs := s.objectiveIDsForStoredResponse(actionID, event.EventID)
+	result, err := s.runtimeEvaluator.Evaluate(ctx, EvaluationRequest{
+		ActionID:           actionID,
+		Question:           question,
+		LearnerResponse:    event.Response,
+		ObjectiveIDs:       objectiveIDs,
+		ObjectivesOptional: len(objectiveIDs) == 0,
+	})
+	if err != nil {
+		return evaluatedDecision{}, err
+	}
+	decision, _, err := evaluation.ResolvePolicyResult(s.policy, result)
 	if err != nil {
 		return evaluatedDecision{}, err
 	}
@@ -476,9 +544,25 @@ func (s *Server) evaluateStoredResponse(actionID string) (evaluatedDecision, err
 	}, nil
 }
 
-func (s *Server) evaluateAction(w http.ResponseWriter, _ *http.Request, actionID string) {
+func (s *Server) objectiveIDsForStoredResponse(actionID, eventID string) []progress.ObjectiveID {
+	objectiveIDs := s.progress.ObjectivesForAction(actionID)
+	responseKey := evaluationResponseKey{actionID: actionID, eventID: eventID}
+	if contextID, ok := s.contextByResponse[responseKey]; ok {
+		if context, ok := s.evaluationContexts[contextID]; ok && context.SelectedActionID == actionID {
+			objectiveIDs = mergeObjectiveIDs(objectiveIDs, context.ObjectiveIDs)
+		}
+	}
+	if pendingContextID, ok := s.pendingContextsByAction[actionID]; ok {
+		if context, ok := s.evaluationContexts[pendingContextID]; ok && context.SelectedActionID == actionID {
+			objectiveIDs = mergeObjectiveIDs(objectiveIDs, context.ObjectiveIDs)
+		}
+	}
+	return uniqueObjectiveIDs(objectiveIDs)
+}
+
+func (s *Server) evaluateAction(w http.ResponseWriter, r *http.Request, actionID string) {
 	s.lifecycleMu.RLock()
-	evaluated, err := s.evaluateStoredResponse(actionID)
+	evaluated, err := s.evaluateStoredResponse(r.Context(), actionID)
 	s.lifecycleMu.RUnlock()
 	if err != nil {
 		writeError(w, statusForError(err), err)
@@ -496,9 +580,9 @@ func (s *Server) evaluateAction(w http.ResponseWriter, _ *http.Request, actionID
 	})
 }
 
-func (s *Server) adaptiveAction(w http.ResponseWriter, _ *http.Request, actionID string) {
+func (s *Server) adaptiveAction(w http.ResponseWriter, r *http.Request, actionID string) {
 	s.lifecycleMu.Lock()
-	response, err := s.adaptiveActionLocked(actionID)
+	response, err := s.adaptiveActionLocked(r.Context(), actionID)
 	s.lifecycleMu.Unlock()
 	if err != nil {
 		writeError(w, statusForError(err), err)
@@ -507,8 +591,8 @@ func (s *Server) adaptiveAction(w http.ResponseWriter, _ *http.Request, actionID
 	writeJSON(w, http.StatusOK, response)
 }
 
-func (s *Server) adaptiveActionLocked(actionID string) (adaptiveResponse, error) {
-	evaluated, err := s.evaluateStoredResponse(actionID)
+func (s *Server) adaptiveActionLocked(ctx context.Context, actionID string) (adaptiveResponse, error) {
+	evaluated, err := s.evaluateStoredResponse(ctx, actionID)
 	if err != nil {
 		return adaptiveResponse{}, err
 	}
@@ -544,18 +628,24 @@ func (s *Server) adaptiveActionLocked(actionID string) (adaptiveResponse, error)
 }
 
 func mergeObjectiveIDs(groups ...[]progress.ObjectiveID) []progress.ObjectiveID {
-	seen := make(map[progress.ObjectiveID]struct{})
 	merged := make([]progress.ObjectiveID, 0)
 	for _, group := range groups {
-		for _, objectiveID := range group {
-			if _, ok := seen[objectiveID]; ok {
-				continue
-			}
-			seen[objectiveID] = struct{}{}
-			merged = append(merged, objectiveID)
-		}
+		merged = append(merged, group...)
 	}
-	return merged
+	return uniqueObjectiveIDs(merged)
+}
+
+func uniqueObjectiveIDs(objectiveIDs []progress.ObjectiveID) []progress.ObjectiveID {
+	seen := make(map[progress.ObjectiveID]struct{}, len(objectiveIDs))
+	unique := make([]progress.ObjectiveID, 0, len(objectiveIDs))
+	for _, objectiveID := range objectiveIDs {
+		if _, ok := seen[objectiveID]; ok {
+			continue
+		}
+		seen[objectiveID] = struct{}{}
+		unique = append(unique, objectiveID)
+	}
+	return unique
 }
 
 func (s *Server) setPendingEvaluationContext(sourceActionID, sourceEventID, selectedActionID string, objectiveIDs []progress.ObjectiveID) {
@@ -573,6 +663,26 @@ func (s *Server) setPendingEvaluationContext(sourceActionID, sourceEventID, sele
 		ObjectiveIDs:     append([]progress.ObjectiveID{}, objectiveIDs...),
 	}
 	s.pendingContextsByAction[selectedActionID] = contextID
+}
+
+func (s *Server) peekEvaluationContext(actionID, eventID string) []progress.ObjectiveID {
+	responseKey := evaluationResponseKey{actionID: actionID, eventID: eventID}
+	if contextID, ok := s.contextByResponse[responseKey]; ok {
+		context, ok := s.evaluationContexts[contextID]
+		if !ok || context.SelectedActionID != actionID {
+			return nil
+		}
+		return append([]progress.ObjectiveID{}, context.ObjectiveIDs...)
+	}
+	contextID, ok := s.pendingContextsByAction[actionID]
+	if !ok {
+		return nil
+	}
+	context, ok := s.evaluationContexts[contextID]
+	if !ok || context.SelectedActionID != actionID {
+		return nil
+	}
+	return append([]progress.ObjectiveID{}, context.ObjectiveIDs...)
 }
 
 func (s *Server) bindEvaluationContext(actionID, eventID string) []progress.ObjectiveID {
@@ -710,8 +820,22 @@ func statusForError(err error) int {
 		errors.Is(err, whiteboard.ErrInvalidCommand),
 		errors.Is(err, equation.ErrInvalidEquation),
 		errors.Is(err, equation.ErrInvalidOperation),
-		errors.Is(err, equation.ErrNoUniqueSolution):
+		errors.Is(err, equation.ErrNoUniqueSolution),
+		errors.Is(err, evaluation.ErrInvalidAIInput),
+		errors.Is(err, evaluation.ErrInvalidAIResponse),
+		errors.Is(err, evaluation.ErrUnsupportedOutcome),
+		errors.Is(err, evaluation.ErrUnsupportedDecision),
+		errors.Is(err, evaluation.ErrMissingPolicyMapping),
+		errors.Is(err, evaluation.ErrDuplicatePolicyMapping),
+		errors.Is(err, gemini.ErrInvalidResponse),
+		errors.Is(err, gemini.ErrMissingConfig),
+		errors.Is(err, gemini.ErrInvalidConfig):
 		return http.StatusUnprocessableEntity
+	case errors.Is(err, gemini.ErrUnauthorized),
+		errors.Is(err, gemini.ErrRateLimited),
+		errors.Is(err, gemini.ErrTimeout),
+		errors.Is(err, gemini.ErrProvider):
+		return http.StatusInternalServerError
 	case errors.Is(err, adaptation.ErrUnknownDecision),
 		errors.Is(err, adaptation.ErrInvalidSelector),
 		errors.Is(err, resolution.ErrInvalidResolver):

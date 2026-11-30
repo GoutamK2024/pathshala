@@ -156,6 +156,9 @@ func TestEvaluatorRegistry(t *testing.T) {
 	if _, err := NewEvaluator("unknown-evaluator"); !errors.Is(err, ErrUnknownEvaluator) {
 		t.Fatalf("NewEvaluator unknown error = %v, want %v", err, ErrUnknownEvaluator)
 	}
+	if _, err := NewEvaluator(AIEvaluatorID); !errors.Is(err, ErrUnknownEvaluator) {
+		t.Fatalf("NewEvaluator AI runtime-configured error = %v, want %v", err, ErrUnknownEvaluator)
+	}
 }
 
 func TestPolicyFixtureRegistry(t *testing.T) {
@@ -168,5 +171,39 @@ func TestPolicyFixtureRegistry(t *testing.T) {
 	}
 	if _, err := PolicyFixtureFor(PolicyReference{PolicyID: "other", Version: "1.0"}); !errors.Is(err, ErrInvalidPolicy) {
 		t.Fatalf("unknown policy reference error = %v, want %v", err, ErrInvalidPolicy)
+	}
+}
+
+func TestCompilePolicyForEvaluatorPreservesMappings(t *testing.T) {
+	contract := loadTestPolicyContract(t)
+	deterministic, err := CompilePolicy(contract)
+	if err != nil {
+		t.Fatalf("CompilePolicy: %v", err)
+	}
+	aiPolicy, err := CompilePolicyForEvaluator(contract, AIEvaluatorID)
+	if err != nil {
+		t.Fatalf("CompilePolicyForEvaluator: %v", err)
+	}
+	if aiPolicy.EvaluatorID() != AIEvaluatorID {
+		t.Fatalf("evaluator = %q", aiPolicy.EvaluatorID())
+	}
+	outcomes := []Outcome{OutcomeUnderstood, OutcomePartiallyUnderstood, OutcomeMisconception, OutcomeInconclusive}
+	for _, outcome := range outcomes {
+		d, err := deterministic.Decide(outcome)
+		if err != nil {
+			t.Fatalf("deterministic Decide(%q): %v", outcome, err)
+		}
+		a, err := aiPolicy.Decide(outcome)
+		if err != nil {
+			t.Fatalf("ai Decide(%q): %v", outcome, err)
+		}
+		if d != a {
+			t.Fatalf("outcome %q: deterministic=%q ai=%q", outcome, d, a)
+		}
+		dm, _ := deterministic.Message(d)
+		am, _ := aiPolicy.Message(a)
+		if dm != am {
+			t.Fatalf("message mismatch for %q: %q vs %q", outcome, dm, am)
+		}
 	}
 }

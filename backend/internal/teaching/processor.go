@@ -228,3 +228,26 @@ func (p *Processor) HasAppliedAction(actionID string) bool {
 	_, ok := p.seen[actionID]
 	return ok
 }
+
+func (p *Processor) HasPendingAction(actionID string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pending != nil && p.pending.actionID == actionID
+}
+
+func (p *Processor) HasCompletedAction(actionID string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.completed[actionID]
+	return ok
+}
+
+func (p *Processor) EventResult(eventID string) (EventResult, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	seen, ok := p.events[eventID]
+	if !ok {
+		return EventResult{}, false
+	}
+	return seen.result, true
+}

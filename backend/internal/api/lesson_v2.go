@@ -136,36 +136,47 @@ func v2IsSupportedDecision(decision lessonv2.Decision) bool {
 	return false
 }
 
-func loadEvaluationPolicy(contractsDir string, schemas *SchemaValidator, reference lessonv2.EvaluationPolicyRef) (*evaluation.CompiledPolicy, error) {
+func loadEvaluationPolicyContract(contractsDir string, schemas *SchemaValidator, reference lessonv2.EvaluationPolicyRef) (evaluation.PolicyContract, error) {
 	if reference.PolicyID == "" || reference.Version == "" {
-		return nil, fmt.Errorf("policy_id and version are required")
+		return evaluation.PolicyContract{}, fmt.Errorf("policy_id and version are required")
 	}
 	fixture, err := evaluation.PolicyFixtureFor(evaluation.PolicyReference{PolicyID: reference.PolicyID, Version: reference.Version})
 	if err != nil {
-		return nil, err
+		return evaluation.PolicyContract{}, err
 	}
 	path, err := resolveV2Fixture(contractsDir, fixture)
 	if err != nil {
-		return nil, fmt.Errorf("evaluation policy fixture: %v", err)
+		return evaluation.PolicyContract{}, fmt.Errorf("evaluation policy fixture: %v", err)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read evaluation policy fixture %s: %v", fixture, err)
+		return evaluation.PolicyContract{}, fmt.Errorf("read evaluation policy fixture %s: %v", fixture, err)
 	}
 	if err := schemas.ValidateEvaluationPolicy(raw); err != nil {
-		return nil, err
+		return evaluation.PolicyContract{}, err
 	}
 	var contract evaluation.PolicyContract
 	if err := json.Unmarshal(raw, &contract); err != nil {
-		return nil, fmt.Errorf("unmarshal evaluation policy: %v", err)
+		return evaluation.PolicyContract{}, fmt.Errorf("unmarshal evaluation policy: %v", err)
 	}
 	if contract.SchemaVersion != evaluation.PolicySchemaVersion {
-		return nil, fmt.Errorf("unsupported evaluation policy schema_version %q", contract.SchemaVersion)
+		return evaluation.PolicyContract{}, fmt.Errorf("unsupported evaluation policy schema_version %q", contract.SchemaVersion)
 	}
 	if contract.PolicyID != reference.PolicyID || contract.Version != reference.Version {
-		return nil, fmt.Errorf("evaluation policy reference mismatch: lesson %q version %q, policy %q version %q", reference.PolicyID, reference.Version, contract.PolicyID, contract.Version)
+		return evaluation.PolicyContract{}, fmt.Errorf("evaluation policy reference mismatch: lesson %q version %q, policy %q version %q", reference.PolicyID, reference.Version, contract.PolicyID, contract.Version)
 	}
-	return evaluation.CompilePolicy(contract)
+	return contract, nil
+}
+
+func evaluationPolicyForMode(contract evaluation.PolicyContract, mode string) (*evaluation.CompiledPolicy, error) {
+	switch mode {
+	case EvaluatorModeDeterministic:
+		return evaluation.CompilePolicy(contract)
+	case EvaluatorModeAI:
+		return evaluation.CompilePolicyForEvaluator(contract, evaluation.AIEvaluatorID)
+	default:
+		return nil, fmt.Errorf("unknown evaluator mode %q", mode)
+	}
 }
 
 func LoadLessonV2(cfg lessonv2.Config, schemas *SchemaValidator) (*lessonv2.LoadedLesson, error) {
@@ -226,15 +237,19 @@ func LoadLessonV2(cfg lessonv2.Config, schemas *SchemaValidator) (*lessonv2.Load
 		return nil, fmt.Errorf("%w: action set version mismatch: lesson %d, action set %d", ErrInvalidLessonV2, lesson.ActionSet.Version, actionSet.Version)
 	}
 
-	policy, err := loadEvaluationPolicy(cfg.ContractsDir, schemas, lesson.EvaluationPolicy)
+	evaluationPolicyContract, err := loadEvaluationPolicyContract(cfg.ContractsDir, schemas, lesson.EvaluationPolicy)
+	if err != nil {
+		return nil, fmt.Errorf("%w: evaluation policy: %v", ErrInvalidLessonV2, err)
+	}
+	policy, err := evaluation.CompilePolicy(evaluationPolicyContract)
 	if err != nil {
 		return nil, fmt.Errorf("%w: evaluation policy: %v", ErrInvalidLessonV2, err)
 	}
 
-	return validateV2LoadedLesson(cfg.ContractsDir, schemas, lesson, actionSet, policy)
+	return validateV2LoadedLesson(cfg.ContractsDir, schemas, lesson, actionSet, evaluationPolicyContract, policy)
 }
 
-func validateV2LoadedLesson(contractsDir string, schemas *SchemaValidator, lesson lessonv2.LessonSpec, actionSet lessonv2.ActionSet, policy *evaluation.CompiledPolicy) (*lessonv2.LoadedLesson, error) {
+func validateV2LoadedLesson(contractsDir string, schemas *SchemaValidator, lesson lessonv2.LessonSpec, actionSet lessonv2.ActionSet, evaluationPolicyContract evaluation.PolicyContract, policy *evaluation.CompiledPolicy) (*lessonv2.LoadedLesson, error) {
 	objectiveIDs := make(map[lessonv2.ObjectiveID]struct{}, len(lesson.LearningObjectives))
 	for _, objective := range lesson.LearningObjectives {
 		if objective.ID == "" {
@@ -345,11 +360,12 @@ func validateV2LoadedLesson(contractsDir string, schemas *SchemaValidator, lesso
 	}
 
 	return &lessonv2.LoadedLesson{
-		Lesson:           lesson,
-		ActionSet:        actionSet,
-		NormalActions:    normalActions,
-		AdaptiveActions:  adaptiveActions,
-		ActionsByID:      actionsByID,
-		EvaluationPolicy: policy,
+		Lesson:                   lesson,
+		ActionSet:                actionSet,
+		NormalActions:            normalActions,
+		AdaptiveActions:          adaptiveActions,
+		ActionsByID:              actionsByID,
+		EvaluationPolicyContract: evaluationPolicyContract,
+		EvaluationPolicy:         policy,
 	}, nil
 }

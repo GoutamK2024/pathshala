@@ -49,12 +49,28 @@ var evaluatorRegistry = map[string]EvaluatorRegistration{
 			CapabilityMisconceptionLabeling,
 		},
 	},
+	AIEvaluatorID: {
+		New: nil,
+		Outcomes: []Outcome{
+			OutcomeUnderstood,
+			OutcomePartiallyUnderstood,
+			OutcomeMisconception,
+			OutcomeInconclusive,
+		},
+		Capabilities: []Capability{
+			CapabilityOutcomeClassification,
+			CapabilityMisconceptionLabeling,
+		},
+	},
 }
 
 func NewEvaluator(id string) (Evaluator, error) {
 	registration, err := evaluatorRegistration(id)
 	if err != nil {
 		return nil, err
+	}
+	if registration.New == nil {
+		return nil, fmt.Errorf("%w: %q requires runtime configuration", ErrUnknownEvaluator, id)
 	}
 	return registration.New(), nil
 }

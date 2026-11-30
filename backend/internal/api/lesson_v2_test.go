@@ -93,7 +93,7 @@ func TestLoadEvaluationPolicyRejectsUnknownReference(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSchemas: %v", err)
 	}
-	_, err = loadEvaluationPolicy(contractsDir, schemas, lessonv2.EvaluationPolicyRef{PolicyID: "other", Version: "1.0"})
+	_, err = loadEvaluationPolicyContract(contractsDir, schemas, lessonv2.EvaluationPolicyRef{PolicyID: "other", Version: "1.0"})
 	if !errors.Is(err, evaluation.ErrInvalidPolicy) {
 		t.Fatalf("error = %v, want %v", err, evaluation.ErrInvalidPolicy)
 	}
@@ -122,7 +122,11 @@ func TestLoadEvaluationPolicyRejectsUnknownEvaluator(t *testing.T) {
 		t.Fatalf("write modified policy fixture: %v", err)
 	}
 
-	_, err = loadEvaluationPolicy(contracts, schemas, lessonv2.EvaluationPolicyRef{PolicyID: evaluation.DefaultPolicyID, Version: evaluation.DefaultPolicyVersion})
+	contract, err := loadEvaluationPolicyContract(contracts, schemas, lessonv2.EvaluationPolicyRef{PolicyID: evaluation.DefaultPolicyID, Version: evaluation.DefaultPolicyVersion})
+	if err != nil {
+		t.Fatalf("loadEvaluationPolicyContract: %v", err)
+	}
+	_, err = evaluation.CompilePolicy(contract)
 	if !errors.Is(err, evaluation.ErrUnknownEvaluator) {
 		t.Fatalf("error = %v, want %v", err, evaluation.ErrUnknownEvaluator)
 	}

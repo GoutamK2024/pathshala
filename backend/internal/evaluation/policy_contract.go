@@ -64,6 +64,11 @@ type CompiledPolicy struct {
 	decisions       []Decision
 }
 
+func CompilePolicyForEvaluator(contract PolicyContract, evaluatorID string) (*CompiledPolicy, error) {
+	contract.Evaluator.ID = evaluatorID
+	return CompilePolicy(contract)
+}
+
 func CompilePolicy(contract PolicyContract) (*CompiledPolicy, error) {
 	if contract.SchemaVersion != PolicySchemaVersion {
 		return nil, fmt.Errorf("%w: unsupported schema_version %q", ErrInvalidPolicy, contract.SchemaVersion)

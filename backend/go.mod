@@ -3,6 +3,7 @@ module pathshala/backend
 go 1.25.0
 
 require (
+	github.com/joho/godotenv v1.5.1
 	github.com/santhosh-tekuri/jsonschema/v5 v5.3.0
 	google.golang.org/genai v1.79.1
 )

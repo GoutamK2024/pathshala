@@ -1,3 +1,4 @@
+GO ?= go
 GOFLAGS := -mod=mod
 BACKEND_DIR := backend
 BIN_DIR := .bin
@@ -15,10 +16,10 @@ build: $(SERVER_BIN)
 
 $(SERVER_BIN): $(GO_SOURCES) $(BACKEND_DIR)/go.mod $(BACKEND_DIR)/go.sum
 	mkdir -p $(BIN_DIR)
-	cd $(BACKEND_DIR) && GOFLAGS=$(GOFLAGS) go build -o ../$(SERVER_BIN) ./cmd/server
+	cd $(BACKEND_DIR) && GOFLAGS=$(GOFLAGS) $(GO) build -o ../$(SERVER_BIN) ./cmd/server
 
 test:
-	cd $(BACKEND_DIR) && GOFLAGS=$(GOFLAGS) go test ./...
+	cd $(BACKEND_DIR) && GOFLAGS=$(GOFLAGS) $(GO) test ./...
 
 run-server: build
 	@if [ -f $(PID_FILE) ] && kill -0 $$(cat $(PID_FILE)) 2>/dev/null; then \

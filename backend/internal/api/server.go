@@ -27,6 +27,7 @@ const (
 	boardID = "board-lesson-01"
 
 	pathHealth        = "/api/health"
+	pathRuntime       = "/api/runtime"
 	pathLesson        = "/api/lesson"
 	pathBoard         = "/api/board"
 	pathBoardReset    = "/api/board/reset"
@@ -67,6 +68,7 @@ type evaluationResponseKey struct {
 }
 
 type Server struct {
+	cfg                     ServerConfig
 	schemas                 *SchemaValidator
 	processor               *teaching.Processor
 	engine                  *whiteboard.Engine
@@ -230,7 +232,9 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		return nil, fmt.Errorf("marshal demo action: %w", err)
 	}
 
+	cfg.EvaluatorMode = evaluatorMode
 	return &Server{
+		cfg:                     cfg,
 		schemas:                 schemas,
 		processor:               processor,
 		engine:                  engine,
@@ -270,6 +274,15 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == pathHealth:
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	case r.Method == http.MethodGet && r.URL.Path == pathRuntime:
+		s.lifecycleMu.RLock()
+		mode := s.cfg.EvaluatorMode
+		evaluatorID := ""
+		if s.lessonV2 != nil && s.lessonV2.EvaluationPolicy != nil {
+			evaluatorID = s.lessonV2.EvaluationPolicy.EvaluatorID()
+		}
+		s.lifecycleMu.RUnlock()
+		writeJSON(w, http.StatusOK, map[string]string{"evaluator_mode": mode, "evaluator_id": evaluatorID})
 	case r.Method == http.MethodGet && r.URL.Path == pathLesson:
 		writeJSON(w, http.StatusOK, s.lesson)
 	case r.Method == http.MethodGet && r.URL.Path == pathBoard:

@@ -236,3 +236,9 @@ header p {
     grid-template-columns: 1fr;
   }
 }
+
+.runtime-mode {
+  margin-top: 0.35rem;
+  font-size: 0.9rem;
+  color: #374151;
+}

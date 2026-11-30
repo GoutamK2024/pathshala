@@ -10,6 +10,7 @@ import {
   type EvaluationResponse,
   type ExecutionResult,
   type LearningProgress,
+  type RuntimeInfo,
   type SolutionResponse,
   type TeachingAction,
   type WhiteboardState,
@@ -23,6 +24,7 @@ function createEventId(): string {
 export default function App() {
   const [board, setBoard] = useState<WhiteboardState | null>(null);
   const [topic, setTopic] = useState("");
+  const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [execution, setExecution] = useState<ExecutionResult | null>(null);
   const [solution, setSolution] = useState<SolutionResponse | null>(null);
@@ -41,12 +43,13 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.getBoard(), api.getLesson(), api.getProgress()])
-      .then(([state, lesson, progressState]) => {
+    Promise.all([api.getBoard(), api.getLesson(), api.getProgress(), api.getRuntime()])
+      .then(([state, lesson, progressState, runtimeInfo]) => {
         if (active) {
           setBoard(state);
           setTopic(lesson.topic);
           setProgress(progressState);
+          setRuntime(runtimeInfo);
         }
       })
       .catch((cause: unknown) => {
@@ -206,6 +209,13 @@ export default function App() {
       <header>
         <h1>Pathshala · Learner Runtime</h1>
         <p>{topic || "Loading lesson…"}</p>
+        {runtime && (
+          <p className="runtime-mode" aria-live="polite">
+            <strong>Evaluator:</strong>{" "}
+            {runtime.evaluator_mode === "ai" ? "AI (Gemini)" : "Deterministic"}
+            {runtime.evaluator_id ? ` · ${runtime.evaluator_id}` : ""}
+          </p>
+        )}
       </header>
       <TeacherMessage message={message} />
       <section className="conversation" aria-live="polite">

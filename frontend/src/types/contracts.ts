@@ -212,3 +212,8 @@ export interface LearningProgress {
   objectives: LearningObjectiveProgress[];
   completed: boolean;
 }
+
+export interface RuntimeInfo {
+  evaluator_mode: "deterministic" | "ai" | string;
+  evaluator_id: string;
+}

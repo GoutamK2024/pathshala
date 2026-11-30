@@ -6,6 +6,7 @@ import type {
   LearningProgress,
   LessonSpec,
   RuntimeEvent,
+  RuntimeInfo,
   SolutionResponse,
   TeachingAction,
   WhiteboardState,
@@ -28,6 +29,7 @@ const jsonPost = (body: unknown): RequestInit => ({
 
 export const api = {
   getLesson: () => request<LessonSpec>("/api/lesson"),
+  getRuntime: () => request<RuntimeInfo>("/api/runtime"),
   getBoard: () => request<WhiteboardState>("/api/board"),
   getDemoAction: () => request<TeachingAction>("/api/actions/demo"),
   getNextAction: () => request<TeachingAction>("/api/actions/next"),
